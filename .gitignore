@@ -1,0 +1,6 @@
+# kept on this computer only
+test/private/
+drawings/
+docs/
+.claude/
+.DS_Store

@@ -1,0 +1,2211 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Netlist 電路圖</title>
+<style>
+:root{color-scheme:light;--ink:#1d2733;--sub:#5c6873;--line:#d5dbe0;--bg:#edf0f2;--panel:#fff;--wire:#1f6f5c;--wire-d:#165546;--bad:#a8321f;--warn:#7a5200;
+--sans:"Helvetica Neue",Helvetica,Arial,"PingFang TC","Microsoft JhengHei",sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:grid;grid-template-columns:minmax(280px,360px) minmax(0,1fr);background:var(--bg);color:var(--ink);font:14px/1.5 var(--sans)}
+button,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:5px;height:32px;padding:0 11px;cursor:pointer;white-space:nowrap}
+button:hover,select:hover{border-color:#9aa6b0}
+:focus-visible{outline:2px solid var(--wire);outline-offset:1px}
+aside{display:flex;flex-direction:column;min-height:0;background:var(--panel);border-right:1px solid var(--line)}
+aside .bar{display:flex;gap:8px;padding:12px}
+aside select{flex:1;min-width:0}
+textarea{flex:1;min-height:120px;resize:none;border:0;border-block:1px solid var(--line);padding:12px;font:12.5px/1.6 var(--mono);color:var(--ink);background:#fafbfb;white-space:pre;overflow:auto;tab-size:4}
+textarea:focus{outline:none;box-shadow:inset 3px 0 0 var(--wire)}
+.info{padding:12px;max-height:38%;overflow:auto;font-size:13px}
+.info h2{font-size:13px;margin:0 0 4px;font-weight:600}
+.info ul{margin:0 0 12px;padding:0;list-style:none}
+.info li{display:flex;gap:10px;justify-content:space-between;padding:2px 0}
+.info li span:last-child{color:var(--sub);text-align:right;overflow-wrap:anywhere;min-width:0}
+.info .warn{color:var(--warn);display:block}
+main{display:flex;flex-direction:column;min-width:0;min-height:0}
+main .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px}
+.grow{flex:1}
+#status{font-weight:600;color:var(--wire-d)}
+#status.bad{color:var(--bad)}#status.busy{color:var(--sub);font-weight:400}
+label.tog{display:inline-flex;gap:6px;align-items:center;cursor:pointer;white-space:nowrap}
+input[type=checkbox]{accent-color:var(--wire);width:16px;height:16px;margin:0}
+#view{flex:1;min-height:0;position:relative;overflow:hidden;background:#fff;border-top:1px solid var(--line);cursor:grab;touch-action:none}
+#view.drag{cursor:grabbing}
+#view svg{position:absolute;inset:0;width:100%;height:100%;user-select:none;-webkit-user-select:none}
+#view .dev{cursor:move}#view .wire line[data-run]{cursor:move}#view.moving .wire line.held{opacity:1}#view .grab{fill:transparent;stroke:none;pointer-events:all}#view .dev.sel .grab{fill:#d9ebe6}#view .dev.held{opacity:.75}#view.moving .wire line,#view.moving .dot,#view.moving .port:not(.held),#view.moving .sup:not(.held),#view.moving .nn{opacity:.3}#view .sup,#view .port,#view .rail{cursor:move}#view .rail line.hit{stroke:transparent;stroke-width:14}
+.hint{color:var(--sub);font-size:13px}
+#view .sub{cursor:pointer}#view .sub:hover .body{fill:#e8f2ef}
+#view.hot [data-net]{opacity:.28}#view.hot [data-net].on{opacity:1}
+#view .wire line.hit{stroke:transparent;stroke-width:9}
+#msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--sub);pointer-events:none}
+#zoom{position:absolute;right:12px;bottom:12px;display:flex;gap:4px}
+#zoom button{width:34px;padding:0}#zoom button:last-child{width:auto;padding:0 11px}
+[hidden]{display:none!important}
+@media (max-width:760px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(420px,1fr);height:auto;min-height:100%}aside{border-right:0;border-bottom:1px solid var(--line)}textarea{height:200px;flex:none}.info{max-height:none}#view{min-height:420px}}
+</style>
+</head>
+<body>
+<aside>
+  <div class="bar"><select id="ex" aria-label="範例電路"></select><button id="open">開啟檔案</button><input id="file" type="file" accept=".sp,.spi,.cir,.net,.cdl,.txt,.ckt,.scs,.sub,.lib" hidden></div>
+  <textarea id="src" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="SPICE、CDL 或 Spectre netlist" placeholder="在這裡貼上 SPICE、CDL 或 Spectre netlist"></textarea>
+  <div class="info" id="info"></div>
+</aside>
+<main>
+  <div class="bar">
+    <button id="back" hidden>← 上一層</button>
+    <select id="cell" aria-label="要畫的電路"></select>
+    <span id="status" role="status"></span>
+    <span class="grow"></span>
+    <span class="hint" id="hint">可直接拖動，按 M 鏡像</span>
+    <button id="mirror" title="快捷鍵 M" hidden>左右鏡像</button><button id="undo" hidden>復原</button><button id="auto" hidden>重新自動排列</button>
+    <label class="tog"><input type="checkbox" id="names">節點名稱</label>
+    <button id="svg">匯出 SVG</button><button id="png">匯出 PNG</button>
+  </div>
+  <div id="view"><div id="canvas"></div><div id="msg" hidden></div>
+    <div id="zoom"><button id="zi" aria-label="放大">＋</button><button id="zo" aria-label="縮小">－</button><button id="zf">符合視窗</button></div></div>
+</main>
+<script id="engine" type="text/plain">// SPICE / CDL netlist parser.
+const GROUND = /^(0|a?d?p?gnd[a-z0-9]*!?|v?gnd!?|[ad]?vss[a-z0-9_]*!?|vgnd|vee!?|vneg)$/i;
+const POWER = /^([adp]?vdd[a-z0-9_]*!?|[ad]?vcc[a-z0-9_]*!?|vpwr|vbat|vpos|vsup(ply)?|vddio)$/i;
+const isGroundName = n => GROUND.test(n);
+const isPowerName = n => POWER.test(n);
+
+// Spectre (Virtuoso ADE) syntax: "name (nodes) master params", backslash continuation, // comments.
+const SPECTRE = /^[ \t]*(simulator\s+lang\s*=\s*spectre|(inline\s+)?subckt\s|[^\s*.+(;$]+[ \t]*\([^()=]*\)[ \t]*[a-z_]\w*)/im;
+const ANALYSIS = /^(options|tran|dc|ac|noise|info|alter|altergroup|sweep|montecarlo|pss|pac|pnoise|pxf|pstb|psp|qpss|hb|hbac|hbnoise|envlp|xf|sp|stb|pz|check|checklimit|set|shell|dcmatch|sens|assert)$/i;
+const NOT_INST = /^(parameters|include|ahdl_include|save|ic|nodeset|real|library|endlibrary|section|endsection|statistics|if|else|export|protect|unprotect|paramset|[{}])/i;
+
+function spectreLines(text) {
+  const raw = text.replace(/\r\n?/g, '\n').split('\n'), out = [];
+  let lang = 'spectre', brace = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const line = i + 1, sw = /^\s*simulator\s+lang\s*=\s*(\w+)/i.exec(raw[i]);
+    if (sw) { lang = sw[1].toLowerCase(); continue; }
+    if (lang !== 'spectre') {
+      const chunk = [];
+      while (i < raw.length && !/^\s*simulator\s+lang/i.test(raw[i])) chunk.push(raw[i++]);
+      i--;
+      logicalLines(chunk.join('\n')).forEach(l => out.push({ ...l, line: l.line + line - 1 }));
+      continue;
+    }
+    const clean = t => t.replace(/(^|\s)\/\/.*$/, '').trim();
+    let s = clean(raw[i]);
+    if (s[0] === '*') continue;
+    for (;;) {
+      if (/\\$/.test(s)) s = s.slice(0, -1) + ' ' + clean(raw[++i] || '');
+      else if (/^\s*\+/.test(raw[i + 1] || '')) s += ' ' + clean(raw[++i]).slice(1);
+      else break;
+    }
+    s = s.trim();
+    const depth = (s.match(/{/g) || []).length - (s.match(/}/g) || []).length;
+    if (brace > 0) { brace += depth; continue; } // body of a model or statistics block
+    if (!s) continue;
+    const m = /^model\s+(\S+)\s+(\S+)(.*)$/i.exec(s);
+    if (depth > 0 && (m || NOT_INST.test(s))) brace += depth;
+    if (m) {
+      const t = (/\btype\s*=\s*(\w+)/i.exec(m[3]) || [, ''])[1].toLowerCase(), base = m[2].toLowerCase();
+      out.push({ s: `.model ${m[1]} ${{ n: 'nmos', p: 'pmos' }[t] || t || base}`, line });
+    } else if (/^(inline\s+)?subckt\s/i.test(s)) out.push({ s: '.' + s.replace(/^inline\s+/i, '').replace(/[()]/g, ' ').replace(/\\(\S)/g, '$1'), line });
+    else if (/^ends\b/i.test(s)) out.push({ s: '.ends', line });
+    else if (/^global\s/i.test(s)) out.push({ s: '.' + s, line });
+    else if (!NOT_INST.test(s)) out.push({ s, line, spectre: true });
+  }
+  return out;
+}
+
+function logicalLines(text) {
+  const out = [];
+  text.replace(/\r\n?/g, '\n').split('\n').forEach((raw, i) => {
+    let s = raw.trim();
+    if (!s) return;
+    const info = /^\*\.pininfo\b/i.test(s);
+    if (s[0] === '*' && !info) {
+      // CDL continues a comment-directive with "*.+" ; every other * line is a comment
+      if (/^\*\.\+/.test(s) && out.length && out[out.length - 1].info) out[out.length - 1].s += ' ' + s.slice(3);
+      return;
+    }
+    if (!info) s = s.replace(/\s*;.*$/, '').replace(/\s+\$(?!PINS\b)(?=[\s.\[]|$).*$/i, '').trim();
+    if (!s) return;
+    if (s[0] === '+') {
+      if (out.length) out[out.length - 1].s += ' ' + s.slice(1);
+      return;
+    }
+    out.push({ s, line: i + 1, info });
+  });
+  return out;
+}
+
+// Split on blanks, keeping (...), '...' and {...} together and "a = b" as a=b.
+function tokens(s) {
+  s = s.replace(/\s*=\s*/g, '=');
+  const out = [];
+  let cur = '', depth = 0, q = '';
+  for (const ch of s) {
+    if (q) { cur += ch; if (ch === q) q = ''; continue; }
+    if (ch === "'" || ch === '"') { q = ch; cur += ch; continue; }
+    if (ch === '(' || ch === '{') depth++;
+    if (ch === ')' || ch === '}') depth = Math.max(0, depth - 1);
+    if (/[\s,]/.test(ch) && !depth) { if (cur) out.push(cur); cur = ''; } else cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+const split = toks => {
+  const pos = [], par = {};
+  for (const t of toks) {
+    const k = t.indexOf('=');
+    if (k > 0) par[t.slice(0, k).toLowerCase()] = t.slice(k + 1);
+    else pos.push(t);
+  }
+  return { pos, par };
+};
+
+const SUF = { t: 1e12, g: 1e9, meg: 1e6, k: 1e3, m: 1e-3, u: 1e-6, n: 1e-9, p: 1e-12, f: 1e-15 };
+function num(v) {
+  const m = /^([-+]?[\d.]+(?:e[-+]?\d+)?)(meg|[tgkmunpf])?/i.exec(v || '');
+  return m ? parseFloat(m[1]) * (m[2] ? SUF[m[2].toLowerCase()] : 1) : NaN;
+}
+function eng(v) {
+  v = v.replace(/^\((.*)\)$/, '$1').replace(/^([-+]?\d+\.\d*?)0+(?=[a-z]*$)/i, '$1').replace(/^([-+]?\d+)\.(?=[a-z]*$)/i, '$1');
+  if (!/^[-+]?[\d.]+e[-+]?\d+$/i.test(v) && !/^0?\.0*\d+$/.test(v)) return v.replace(/^'(.*)'$/, '$1');
+  const x = parseFloat(v);
+  for (const [s, f] of [['M', 1e6], ['k', 1e3], ['', 1], ['m', 1e-3], ['u', 1e-6], ['n', 1e-9], ['p', 1e-12], ['f', 1e-15]])
+    if (Math.abs(x) >= f * 0.9999) return +(x / f).toPrecision(4) + s;
+  return v;
+}
+
+function mosPolarity(model, models) {
+  const t = models[model.toLowerCase()];
+  if (/^(nmos|pmos)/.test(t || '')) return t[0];
+  const m = model.toLowerCase();
+  if (/pmos|pch|pfet|mosp/.test(m)) return 'p';
+  if (/nmos|nch|nfet|mosn/.test(m)) return 'n';
+  if (/^p/.test(m)) return 'p';
+  if (/^n/.test(m)) return 'n';
+  if (/p$/.test(m)) return 'p'; // names ending in dP
+  if (/n$/.test(m)) return 'n';
+  return null;
+}
+const FET_MODEL = /(^|_|\b)(nmos|pmos|nch|pch|nfet|pfet)/i;
+
+function parse(text) {
+  const warnings = [], models = {}, subckts = {}, spectre = SPECTRE.test(text.replace(/^[ \t]*[.*].*$/gm, '')), lines = (spectre ? spectreLines : logicalLines)(text), globals = [];
+  const warn = (l, m) => warnings.push(`第 ${l.line} 行：${m}`);
+  for (const l of lines) {
+    const m = /^\.model\s+(\S+)\s+([a-z]+)/i.exec(l.s);
+    if (m) models[m[1].toLowerCase()] = m[2].toLowerCase();
+    const s = /^\.subckt\s+(\S+)/i.exec(l.s);
+    if (s) subckts[s[1].toLowerCase()] = null;
+  }
+  const mk = name => ({ name, ports: [], dirs: {}, devices: [], names: {}, used: new Set() });
+  const top = mk('top'), clash = new Set();
+  let cur = top;
+  const net = n => {
+    const k = n.toLowerCase();
+    if (!(k in cur.names)) cur.names[k] = n;
+    else if (spectre && cur.names[k] !== n && !clash.has(n)) { clash.add(n); warnings.push(`節點 ${cur.names[k]} 和 ${n} 只有大小寫不同，這裡當成同一個節點`); }
+    return k;
+  };
+  const add = (l, d) => {
+    let n = d.name, i = 2;
+    while (cur.used.has(n.toLowerCase())) n = `${d.name}#${i++}`;
+    if (n !== d.name) warn(l, `元件名稱 ${d.name} 重複，改稱 ${n}`);
+    cur.used.add(n.toLowerCase());
+    d.name = n; d.line = l.line;
+    for (const p in d.pins) d.pins[p] = net(d.pins[p]);
+    cur.devices.push(d);
+  };
+
+  const mosfet = (l, name, nodes, model, par) => {
+    let pol = mosPolarity(model, models);
+    if (!pol) { pol = isPowerName(nodes[3]) ? 'p' : 'n'; warn(l, `看不出 ${model} 是 NMOS 或 PMOS，當作 ${pol.toUpperCase()}MOS`); }
+    const w = par.w, L = par.l, mult = par.m || par.mult || par.nf;
+    let value = w && L ? `${eng(w)}/${eng(L)}` : '';
+    if (value && mult && num(mult) > 1) value += `×${mult}`;
+    add(l, { name, kind: pol + 'mos', model, value, pins: { d: nodes[0], g: nodes[1], s: nodes[2], b: nodes[3] } });
+  };
+  // One Spectre instance: name (nodes) master key=value ...
+  const spectreInst = l => {
+    const s = l.s.replace(/\\(\S)/g, '$1'), paren = /^(\S+?)\s*\(([^()]*)\)\s*(\S+)\s*(.*)$/.exec(s);
+    let name, nodes, master, rest;
+    if (paren) { [, name, nodes, master, rest] = paren; nodes = nodes.trim().split(/\s+/).filter(Boolean); rest = tokens(rest); }
+    else { const { pos } = split(tokens(s)); name = pos[0]; master = pos[pos.length - 1]; nodes = pos.slice(1, -1); rest = tokens(s); }
+    const { par } = split(rest), k = master.toLowerCase(), n = nodes.length;
+    if (!n && !paren && /=|^\S+\s+\S+$/.test(s)) return; // analyses and options carry no nodes
+    if (ANALYSIS.test(k)) return;
+    const need = c => { if (n < c) warn(l, `${name} 需要 ${c} 個節點，已略過`); return n >= c; };
+    const pair = (kind, value) => need(2) && add(l, { name, kind, model: master, value: eng(value || ''), pins: { 1: nodes[0], 2: nodes[1] } });
+    if (!(k in subckts)) {
+      if (k === 'resistor') return pair('r', par.r);
+      if (k === 'capacitor') return pair('c', par.c);
+      if (k === 'inductor') return pair('l', par.l);
+      if (k === 'diode' || models[k] === 'diode') return pair('d', '');
+      if (/^(vsource|isource|iprobe|port|bsource|ccvs|cccs)$/.test(k)) {
+        const wave = par.type && par.type !== 'dc' ? par.type : '';
+        const v = k === 'iprobe' ? 'iprobe' : [par.dc ?? par.v ?? par.i, wave, par.mag && `AC ${par.mag}`].filter(Boolean).join(' ');
+        return pair(/^(isource|cccs)$/.test(k) || (k === 'bsource' && 'i' in par) ? 'i' : 'v', v);
+      }
+      if (k === 'vcvs' || k === 'vccs') return need(4) && add(l, { name, kind: 'x', model: k.toUpperCase(), value: par.gain || par.gm ? `×${par.gain || par.gm}` : '',
+        pins: { 'o+': nodes[0], 'o−': nodes[1], '+': nodes[2], '−': nodes[3] }, dirs: { '+': 'in', '−': 'in', 'o+': 'out', 'o−': 'out' } });
+      const type = models[k] || '';
+      if (n === 4 && (/^[np]mos/.test(type) || FET_MODEL.test(k) || ('w' in par && 'l' in par))) return mosfet(l, name, nodes, master, par);
+      if ((n === 3 || n === 4) && /npn|pnp/.test(type + k)) return add(l, { name, kind: /pnp/.test(type || k) ? 'pnp' : 'npn', model: master, value: master, pins: { c: nodes[0], b: nodes[1], e: nodes[2] } });
+      if (n === 2 && ('r' in par || /res|poly/.test(k))) return pair('r', par.r || master);
+      if (n === 2 && ('c' in par || /cap|mim|mom/.test(k))) return pair('c', par.c || master);
+      if (n === 2 && /dio/.test(k)) return pair('d', '');
+    }
+    if (!n) return warn(l, `看不懂「${s.slice(0, 40)}」，已略過`);
+    add(l, { name, kind: 'x', model: master, value: '', nodes, pins: {}, undef: !(k in subckts) });
+  };
+
+  lines.forEach((l, idx) => {
+    if (l.info) {
+      for (const t of l.s.split(/\s+/).slice(1)) {
+        const [n, d] = t.split(':');
+        if (d) cur.dirs[n.toLowerCase()] = { I: 'in', O: 'out', B: 'io' }[d.toUpperCase()] || 'io';
+      }
+      return;
+    }
+    if (l.s[0] === '.') {
+      const t = tokens(l.s), c = t[0].toLowerCase();
+      if (c === '.subckt') {
+        cur = mk(t[1] || '?');
+        subckts[cur.name.toLowerCase()] = cur;
+        cur.ports = split(t.slice(2).filter(x => x !== '/')).pos.map(net);
+      } else if (c === '.ends') cur = top;
+      else if (c === '.global') globals.push(...t.slice(1).map(x => x.toLowerCase()));
+      return;
+    }
+    if (l.spectre) return spectreInst(l);
+    const toks = tokens(l.s), name = toks[0], { pos, par } = split(toks.slice(1)), T = name[0].toUpperCase();
+    const bad = m => {
+      if (idx === 0) return; // SPICE treats the first line as a title
+      warn(l, m);
+    };
+    const mos = (nodes, model) => mosfet(l, name, nodes, model, par);
+    switch (T) {
+      case 'M':
+        if (pos.length < 5) return bad(`MOS ${name} 需要 4 個節點和模型名稱，已略過`);
+        return mos(pos, pos[4]);
+      case 'Q': {
+        if (pos.length < 4) return bad(`BJT ${name} 需要 3 個節點和模型名稱，已略過`);
+        const known = t => t && t.toLowerCase() in models;
+        const k = known(pos[3]) ? 3 : known(pos[4]) || (pos.length > 4 && isNaN(num(pos[4]))) ? 4 : 3;
+        const model = pos[k], t = models[model.toLowerCase()] || model.toLowerCase();
+        return add(l, { name, kind: /pnp|^p/.test(t) ? 'pnp' : 'npn', model, value: model, pins: { c: pos[0], b: pos[1], e: pos[2] } });
+      }
+      case 'J': {
+        if (pos.length < 4) return bad(`JFET ${name} 欄位不足，已略過`);
+        const t = models[pos[3].toLowerCase()] || pos[3].toLowerCase();
+        return add(l, { name, kind: /^p/.test(t) ? 'pjf' : 'njf', model: pos[3], value: pos[3], pins: { d: pos[0], g: pos[1], s: pos[2] } });
+      }
+      case 'R': case 'C': case 'L': {
+        if (pos.length < 2) return bad(`${name} 需要 2 個節點，已略過`);
+        const v = pos.slice(2).find(x => !isNaN(num(x))) || par[T.toLowerCase()] || pos[2] || '';
+        return add(l, { name, kind: T.toLowerCase(), value: eng(v), pins: { 1: pos[0], 2: pos[1] } });
+      }
+      case 'D':
+        if (pos.length < 2) return bad(`${name} 需要 2 個節點，已略過`);
+        return add(l, { name, kind: 'd', model: pos[2], value: '', pins: { 1: pos[0], 2: pos[1] } });
+      case 'V': case 'I': case 'B': case 'F': case 'H': {
+        if (pos.length < 2) return bad(`${name} 需要 2 個節點，已略過`);
+        const cur_ = T === 'I' || T === 'F' || (T === 'B' && 'i' in par);
+        let v = pos.slice(2).join(' ').replace(/^dc\s+(?=\S)/i, '');
+        if (T === 'B') v = par.v || par.i || '';
+        if (v.length > 16) v = v.slice(0, 15) + '…';
+        return add(l, { name, kind: cur_ ? 'i' : 'v', value: v, pins: { 1: pos[0], 2: pos[1] } });
+      }
+      case 'E': case 'G':
+        if (pos.length < 4) return bad(`${name} 需要 4 個節點，已略過`);
+        return add(l, { name, kind: 'x', model: T === 'E' ? 'VCVS' : 'VCCS', value: pos[4] ? `×${pos[4]}` : '',
+          pins: { 'o+': pos[0], 'o−': pos[1], '+': pos[2], '−': pos[3] }, dirs: { '+': 'in', '−': 'in', 'o+': 'out', 'o−': 'out' } });
+      case 'X': {
+        const pi = toks.findIndex(t => /^\$pins$/i.test(t));
+        if (pi > 0) {
+          const pins = {};
+          for (const t of toks.slice(pi + 1)) { const k = t.indexOf('='); if (k > 0) pins[t.slice(0, k)] = t.slice(k + 1); }
+          return add(l, { name, kind: 'x', model: toks[pi - 1], value: '', pins });
+        }
+        const p = pos.filter(x => x !== '/'), model = p[p.length - 1], nodes = p.slice(0, -1);
+        if (p.length < 2) return bad(`${name} 欄位不足，已略過`);
+        const def = model.toLowerCase() in subckts;
+        if (!def && nodes.length === 4 && FET_MODEL.test(model)) return mos(nodes, model);
+        return add(l, { name, kind: 'x', model, value: '', nodes, pins: {} , undef: !def });
+      }
+      case 'K': return bad(`互感 ${name} 不會畫出來`);
+      default: return bad(`看不懂「${l.s.slice(0, 40)}」，已略過`);
+    }
+  });
+
+  // Bind positional X pins to port names now that every subckt is known.
+  for (const c of [top, ...Object.values(subckts)]) {
+    cur = c;
+    for (const d of c.devices) {
+      if (d.kind !== 'x' || !d.nodes) continue;
+      const sub = subckts[d.model.toLowerCase()];
+      if (sub && sub.ports.length !== d.nodes.length)
+        warnings.push(`第 ${d.line} 行：${d.name} 接了 ${d.nodes.length} 個節點，但 ${d.model} 有 ${sub.ports.length} 個接腳`);
+      if (d.undef) warnings.push(`第 ${d.line} 行：找不到子電路 ${d.model}，畫成未知方塊`);
+      d.nodes.forEach((n, i) => { d.pins[sub && sub.ports[i] ? sub.names[sub.ports[i]] : `${i + 1}`] = net(n); });
+      delete d.nodes;
+    }
+    delete c.used;
+  }
+  return { top, subckts, warnings, globals };
+}
+
+// Turns a parsed cell into electrical roles: rails, vertical / horizontal devices, recognised structures.
+
+
+const isMos = d => /mos$|jf$/.test(d.kind);
+const isBjt = d => d.kind === 'npn' || d.kind === 'pnp';
+const isTran = d => isMos(d) || isBjt(d);
+const P_KIND = { pmos: 1, pnp: 1, pjf: 1 };
+const isP = d => !!P_KIND[d.moscap || d.kind];
+const ctl = d => (isBjt(d) ? 'b' : 'g');
+const src = d => (isBjt(d) ? 'e' : 's');
+const drn = d => (isBjt(d) ? 'c' : 'd');
+// A port that drives nothing but one side of a differential pair (or of a complementary pair of pairs).
+const pairInput = n => n.dir === 'in' && n.pins.length > 0 && n.pins.every(q => isTran(q.d) && q.p === ctl(q.d) && q.d.dp !== undefined) && (n.pins.length === 1 || (n.pins.length === 2 && (n.pins[0].d.mate === n.pins[1].d.id || (n.pins[0].d.split !== undefined && n.pins[0].d.split === n.pins[1].d.split))));
+
+const isBulkName = n => /^inh_/i.test(n); // Virtuoso inherited connection
+
+function pinDirs(cell, ast, seen = new Set()) {
+  // Direction of each port of a cell: annotated, by name, or from what it is wired to inside.
+  const dirs = { ...cell.dirs };
+  if (seen.has(cell)) return dirs;
+  seen.add(cell);
+  const use = {};
+  for (const d of cell.devices) {
+    let sub = null;
+    if (d.kind === 'x' && !d.dirs) { const s = ast.subckts[d.model.toLowerCase()]; if (s) { const k = pinDirs(s, ast, new Set(seen)); sub = p => k[p.toLowerCase()]; } }
+    for (const p in d.pins) {
+      const u = (use[d.pins[p]] ||= { in: 0, out: 0 });
+      if (isTran(d)) { if (p === 'b' && isMos(d)) continue; p === ctl(d) ? u.in++ : u.out++; }
+      else if (d.dirs) u[d.dirs[p] === 'in' ? 'in' : 'out']++;
+      else if (sub) { const x = sub(p); if (x === 'in') u.in++; else if (x === 'out') u.out++; }
+    }
+  }
+  for (const p of cell.ports) {
+    const n = cell.names[p];
+    if (isPowerName(n)) dirs[p] = 'power';
+    else if (isBulkName(n)) dirs[p] = 'bulk';
+    else if (isGroundName(n)) dirs[p] = 'ground';
+    else if (!dirs[p]) {
+      const u = use[p] || { in: 0, out: 0 };
+      if (/^v?out|^q[nb]?$|^y$|^z[nb]?$|^v?o[pn]?$/i.test(n)) dirs[p] = 'out';
+      else if (/^v?in|^clk|^ck|^en|^[ad]$|^vb|^vc[mnp]|^b[inp]|^i?(bias|ref|bn|bp)/i.test(n)) dirs[p] = 'in';
+      else if (u.in && !u.out) dirs[p] = 'in';
+      else if (u.out) dirs[p] = 'out';
+      else dirs[p] = 'in';
+    }
+  }
+  return dirs;
+}
+
+function analyze(cell, ast) {
+  const devs = cell.devices.map((d, i) => ({ ...d, id: i, pins: { ...d.pins } }));
+  // A MOS with source and drain on one net carries no channel current: it is a capacitor, gate against the rest.
+  const usual = {};
+  for (const d of devs) if (isMos(d) && d.pins.b !== undefined && d.pins.b !== d.pins.s && d.pins.d !== d.pins.s) { const u = (usual[isP(d)] ||= {}); u[d.pins.b] = (u[d.pins.b] || 0) + 1; }
+  const common = P => Object.entries(usual[P] || {}).sort((x, y) => y[1] - x[1])[0]?.[0];
+  for (const d of devs) if (/mos$/.test(d.kind) && d.pins.d === d.pins.s && d.pins.g !== d.pins.s) {
+    const { g, s, b } = d.pins, tied = b === undefined || b === s;
+    const own = isP(d) ? isPowerName(cell.names[b] ?? '') : isGroundName(cell.names[b] ?? ''); // bulk on its usual rail
+    if (!tied && !(b === common(isP(d)) && (isGroundName(cell.names[b]) || isPowerName(cell.names[b]))) && !(own && common(isP(d)) === undefined)) continue;
+    d.moscap = d.kind; d.kind = 'c'; d.pins = tied ? { 1: g, 2: s } : { 1: g, 2: s, b }; d.tiedBulk = b !== undefined && tied;
+  }
+  const nets = {};
+  devs.forEach(d => { for (const p in d.pins) (nets[d.pins[p]] ||= { key: d.pins[p], name: cell.names[d.pins[p]], pins: [] }).pins.push({ d, p }); });
+  for (const p of cell.ports) nets[p] ||= { key: p, name: cell.names[p], pins: [] };
+  const N = Object.values(nets);
+  const dirs = pinDirs(cell, ast);
+  const isTop = cell === ast.top;
+  if (isTop) for (const n of N) {
+    if (dirs[n.key]) continue;
+    if (isPowerName(n.name)) dirs[n.key] = 'power'; else if (isGroundName(n.name)) dirs[n.key] = 'ground';
+  }
+
+  // Rails
+  const gnd = new Set(N.filter(n => isGroundName(n.name)).map(n => n.key));
+  const pwr = new Set(N.filter(n => isPowerName(n.name)).map(n => n.key));
+  const vote = (kind, set) => {
+    const c = {};
+    devs.forEach(d => { if (d.kind === kind && !gnd.has(d.pins.b) && !pwr.has(d.pins.b) && d.pins.b === d.pins.s) c[d.pins.b] = (c[d.pins.b] || 0) + 1; });
+    const best = Object.entries(c).sort((a, b) => b[1] - a[1])[0];
+    if (best) set.add(best[0]);
+  };
+  if (!gnd.size) vote('nmos', gnd);
+  if (!pwr.size) vote('pmos', pwr);
+  if (!pwr.size) for (const d of devs) // unnamed supply: DC source whose + side feeds sources of P devices
+    if (d.kind === 'v' && gnd.has(d.pins[2]) && nets[d.pins[1]].pins.some(q => isTran(q.d) && isP(q.d) && q.p === src(q.d))) pwr.add(d.pins[1]);
+  const count = k => nets[k].pins.reduce((a, q) => a + (isMos(q.d) && q.p === 'b' ? 0.001 : 1), 0); // bulk ties do not make a net the main rail
+  const primary = set => [...set].sort((a, b) => count(b) - count(a))[0] ?? null;
+  const power = primary(pwr), ground = primary(gnd);
+  const rail = n => (pwr.has(n) ? 'p' : gnd.has(n) ? 'g' : null);
+  for (const n of N) { n.rail = rail(n.key); n.dir = cell.ports.includes(n.key) ? dirs[n.key] : null; }
+
+  // Terminals of the current path: [upper, lower]
+  const ends = d => {
+    if (d.kind === 'nmos' || d.kind === 'njf') return ['d', 's'];
+    if (d.kind === 'pmos' || d.kind === 'pjf') return ['s', 'd'];
+    if (d.kind === 'npn') return ['c', 'e'];
+    if (d.kind === 'pnp') return ['e', 'c'];
+    return ['1', '2'];
+  };
+  const two = devs.filter(d => d.kind !== 'x');
+  two.forEach(d => { d.path = ends(d); d.dc = d.kind !== 'c'; });
+  const A = d => d.pins[d.path[0]], B = d => d.pins[d.path[1]];
+  const swap = d => { d.path = [d.path[1], d.path[0]]; };
+
+  const pullUp = (n, not) => nets[n].pins.some(({ d, p }) => d !== not && isTran(d) && isP(d) && p === drn(d));
+  const pullDn = (n, not) => nets[n].pins.some(({ d, p }) => d !== not && isTran(d) && !isP(d) && p === drn(d));
+  const driven = (n, not) => pullUp(n, not) && pullDn(n, not);
+
+  const reach = (start, dirn, not) => { // can `start` reach a rail going up (1) / down (0) through DC devices?
+    const seen = new Set([start]), st = [start];
+    while (st.length) {
+      const n = st.pop(), r = rail(n);
+      if (r) { if (r === (dirn ? 'p' : 'g')) return true; continue; }
+      for (const { d, p } of nets[n].pins) {
+        if (d === not || (Array.isArray(not) && not.includes(d)) || !d.path || !d.dc || d.flat) continue;
+        const [a, b] = d.path;
+        let to = null;
+        if (d.kind === 'r' || d.kind === 'l' || d.kind === 'v') to = p === a ? d.pins[b] : d.pins[a];
+        else if (dirn && p === b) to = d.pins[a];
+        else if (!dirn && p === a) to = d.pins[b];
+        if (to !== null && !seen.has(to)) { seen.add(to); st.push(to); }
+      }
+    }
+    return false;
+  };
+  // A device that carries a branch current from the supply side to the ground side stands upright, whatever its gate does.
+  const inBranch = (hi, lo, not) => reach(hi, 1, not) && reach(lo, 0, not) && (!reach(lo, 1, not) || !reach(hi, 0, not));
+  // Pass devices / transmission gates lie flat.
+  const structures = [];
+  const chan = d => [d.pins[drn(d)], d.pins[src(d)]].sort().join('|');
+  const mos = devs.filter(isMos);
+  for (const n of mos) if (!isP(n)) {
+    if (rail(A(n)) || rail(B(n))) continue;
+    const p = mos.find(q => isP(q) && !q.flat && chan(q) === chan(n) && q.pins.g !== n.pins.g);
+    if (p && inBranch(A(n), B(n), [n, p]) && A(p) === A(n)) { n.beside = p.id; p.beside = n.id; structures.push({ type: '浮動偏壓對', devs: [p, n] }); continue; }
+    if (p) { n.flat = p.flat = true; n.tg = p.id; p.tg = n.id; structures.push({ type: '傳輸閘', devs: [p, n] }); }
+  }
+  const passEnd = (n, me) => driven(n, me) || (nets[n].dir && nets[n].pins.length === 1) ||
+    nets[n].pins.every(q => q.d === me || q.d.kind === 'c' || q.d.kind === 'x' || q.d.kind === 'v' || (isTran(q.d) && q.p === ctl(q.d)) || q.d.flat);
+  for (const d of mos) if (!d.flat && d.beside === undefined && !inBranch(A(d), B(d), d) && !rail(A(d)) && !rail(B(d)) && A(d) !== B(d) && passEnd(A(d), d) && passEnd(B(d), d)) {
+    d.flat = true; structures.push({ type: '開關', devs: [d] });
+  }
+
+  // Two-terminal parts: vertical when they carry the branch current, otherwise flat.
+  const passive = d => 'rcl'.includes(d.kind);
+  for (const d of two) if (!isTran(d)) {
+    const [a, b] = [A(d), B(d)], ra = rail(a), rb = rail(b);
+    if (ra === 'g' || rb === 'p') { if (!(rb === 'g' && ra === 'g')) swap(d); continue; }
+    if (ra || rb) continue;
+    if (!d.dc) { d.flat = true; continue; }
+    if (d.kind === 'i' || d.kind === 'd') { if (!(reach(a, 1, d) || reach(b, 0, d))) d.flat = true; continue; }
+    const s = n => [reach(n, 1, d), reach(n, 0, d)];
+    const [au, ad] = s(a), [bu, bd] = s(b);
+    const above = (xu, xd, xn, yu, yd, yn) => (xu && !xd && yd && !driven(xn, d)) || (xu && yd && !yu && !driven(xn, d) && !(xd && nets[xn].pins.every(q => !isTran(q.d) || q.p !== src(q.d))));
+    if (above(au, ad, a, bu, bd, b)) continue;
+    if (above(bu, bd, b, au, ad, a)) { swap(d); continue; }
+    d.flat = true;
+  }
+  for (const n of N) if (n.dir && !n.rail && !cell.dirs[n.key] && n.pins.length && n.pins.every(q => q.d.flat && isTran(q.d) && q.p !== ctl(q.d))) n.dir = /^v?in|^d$|^a$/i.test(n.name) ? 'in' : /^v?out|^q|^b$/i.test(n.name) ? 'out' : 'io';
+  // A series resistor/capacitor between a flat part and a rail-less node stays flat; done above.
+
+  const vert = two.filter(d => !d.flat);
+  // Structure recognition -----------------------------------------------------
+  const tr = vert.filter(isTran), pairOf = new Map();
+  const c = d => d.pins[ctl(d)], s = d => d.pins[src(d)], q = d => d.pins[drn(d)];
+  for (let i = 0; i < tr.length; i++) for (let j = i + 1; j < tr.length; j++) {
+    const a = tr[i], b = tr[j];
+    if (a.kind !== b.kind || pairOf.has(a) || pairOf.has(b)) continue;
+    if (c(a) === q(b) && c(b) === q(a) && c(a) !== c(b)) {
+      a.xc = b.id; b.xc = a.id; pairOf.set(a, b); pairOf.set(b, a);
+      structures.push({ type: '交叉耦合對', devs: [a, b] });
+    }
+  }
+  for (let i = 0; i < tr.length; i++) for (let j = i + 1; j < tr.length; j++) {
+    const a = tr[i], b = tr[j];
+    if (a.kind !== b.kind || pairOf.has(a) || pairOf.has(b)) continue;
+    if (s(a) === s(b) && !rail(s(a)) && c(a) !== c(b) && q(a) !== q(b) &&
+        nets[s(a)].pins.some(x => x.d !== a && x.d !== b && x.d.path && x.p === (isP(a) ? x.d.path[1] : x.d.path[0]))) {
+      a.dp = b.id; b.dp = a.id; pairOf.set(a, b); pairOf.set(b, a);
+      structures.push({ type: '差動對', devs: [a, b] });
+    }
+  }
+  // Rail-to-rail inputs: a P pair and an N pair driven by the same two gates.
+  for (const a of tr) if (isP(a) && a.dp !== undefined && a.id < a.dp) {
+    const b = devs[a.dp], m = tr.find(x => !isP(x) && x.dp !== undefined && c(x) === c(a) && c(devs[x.dp]) === c(b) && x.mate === undefined);
+    if (!m) continue;
+    const k = devs[m.dp];
+    a.mate = m.id; m.mate = a.id; b.mate = k.id; k.mate = b.id;
+    structures.push({ type: '互補輸入對', devs: [a, b, m, k] });
+  }
+  // Split inputs (recycling folded cascode): two devices per side on one tail.
+  for (const a of tr) if (a.dp !== undefined && a.split === undefined && a.mate === undefined) {
+    const g = tr.filter(x => x.kind === a.kind && x.dp !== undefined && s(x) === s(a)), l = g.filter(x => c(x) === c(a)), r = g.filter(x => c(x) !== c(a));
+    if (g.length !== 4 || l.length !== 2 || r.length !== 2 || c(r[0]) !== c(r[1])) continue;
+    g.forEach(x => { x.split = a.id; });
+    structures.push({ type: '分裂輸入對', devs: [...l, ...r] });
+  }
+  // What a MOS capacitor is there for follows from the two nets it joins.
+  for (const d of devs) if (d.moscap) {
+    const g = d.pins[1], o = d.pins[2], t = tr.find(x => c(x) !== q(x) && ((c(x) === g && q(x) === o) || (c(x) === o && q(x) === g)));
+    const use = t ? 'Miller 補償' : rail(g) && rail(o) ? '電源去耦' : rail(g) || rail(o) ? '對地/電源' : '耦合';
+    structures.push({ type: `MOS 電容（${use}）`, devs: t ? [d, t] : [d] });
+  }
+  const mirrors = {};
+  for (const d of tr) if (d.xc === undefined) (mirrors[`${d.kind}|${c(d)}|${rail(s(d)) ? s(d) : '~'}`] ||= []).push(d);
+  for (const k in mirrors) {
+    const g = mirrors[k];
+    if (g.length < 2 || rail(c(g[0]))) continue;
+    const onRail = rail(s(g[0]));
+    const drivenGate = nets[c(g[0])].pins.some(x => isTran(x.d) && x.p !== ctl(x.d) && x.p !== 'b');
+    const diode = g.find(d => c(d) === q(d));
+    if (onRail && (diode || drivenGate)) { g.forEach(d => { d.mirror = c(d); }); structures.push({ type: diode ? '電流鏡' : '共閘極電流源', devs: diode ? [diode, ...g.filter(x => x !== diode)] : g }); }
+  }
+  for (const u of tr) for (const l of tr) {
+    if (u === l || u.kind !== l.kind || s(u) !== q(l) || u.dp !== undefined || u.xc !== undefined || c(u) === q(u)) continue;
+    if (nets[s(u)].pins.filter(x => x.p !== 'b' && !(isTran(x.d) && x.p === ctl(x.d))).length <= 3 && c(u) !== c(l) && !(nets[c(u)].pins.some(x => isTran(x.d) && x.p === ctl(x.d) && isP(x.d) !== isP(u))))
+      structures.push({ type: '疊接', devs: [u, l] });
+  }
+  for (const p of tr) if (isP(p) && isMos(p) && rail(s(p)) === 'p')
+    for (const n of tr) if (isMos(n) && !isP(n) && rail(s(n)) === 'g' && c(n) === c(p) && q(n) === q(p)) { p.inv = n.id; n.inv = p.id; structures.push({ type: '反相器', devs: [p, n] }); }
+  for (const d of two) if (d.flat && (passive(d))) {
+    const t = tr.find(x => x.xc === undefined && (c(x) === A(d) && q(x) === B(d)) || x.xc === undefined && (c(x) === B(d) && q(x) === A(d)));
+    if (t && !d.moscap) structures.push({ type: d.kind === 'c' ? '回授/補償電容' : '回授元件', devs: [d, t] });
+  }
+
+  // Bulk handling: implicit when it sits on the usual rail.
+  let hiddenBulk = { n: null, p: null };
+  const usualBulk = P => { // the rail most bulks of this polarity share
+    const c = {};
+    for (const d of devs) if ((isMos(d) || d.moscap) && isP(d) === P && rail(d.pins.b)) c[d.pins.b] = (c[d.pins.b] || 0) + 1;
+    return Object.entries(c).sort((x, y) => y[1] - x[1])[0]?.[0] ?? null;
+  }, bulkP = usualBulk(true), bulkN = usualBulk(false);
+  for (const d of devs) if ((isMos(d) || d.moscap) && d.pins.b !== undefined) {
+    const want = isP(d) ? bulkP : bulkN;
+    if (d.pins.b === d.pins.s && !rail(d.pins.s)) d.bulk = 'tie';
+    else if (d.pins.b === want) { d.bulk = 'hidden'; hiddenBulk[isP(d) ? 'p' : 'n'] = want; }
+    else d.bulk = 'pin';
+  }
+  // Blocks whose contents are unknown: a net nobody drives yet is an output of the block with the fewest other choices.
+  const blind = devs.filter(d => d.kind === 'x' && !d.dirs && !ast.subckts[d.model.toLowerCase()]), guess = new Map();
+  if (blind.length) {
+    const dirIn = (d, p) => { const sub = ast.subckts[d.model.toLowerCase()]; return d.dirs ? d.dirs[p] : pinDirs(sub, ast)[p.toLowerCase()]; };
+    const driven = new Set(), wanted = new Set();
+    for (const n of N) for (const { d, p } of n.pins) {
+      if (n.dir === 'in' || n.rail || (isTran(d) && p !== ctl(d) && p !== 'b') || d.kind === 'v') driven.add(n.key);
+      if (isTran(d) && p === ctl(d)) wanted.add(n.key);
+      if (d.kind === 'x' && !blind.includes(d)) { const k = dirIn(d, p); if (k === 'out') driven.add(n.key); if (k === 'in') wanted.add(n.key); }
+    }
+    const open = d => Object.keys(d.pins).filter(p => !driven.has(d.pins[p]) && wanted.has(d.pins[p]));
+    for (const d of blind.slice().sort((a, b) => open(a).length - open(b).length || a.id - b.id)) {
+      const g = {}, o = open(d);
+      if (!o.length && !Object.values(d.pins).some(n => driven.has(n) && !rail(n))) continue; // nothing to go by
+      for (const p in d.pins) if (o.includes(p)) { g[p] = 'out'; } else if (driven.has(d.pins[p])) g[p] = 'in';
+      o.forEach(p => driven.add(d.pins[p]));
+      guess.set(d, g);
+    }
+  }
+  // Block pin sides
+  for (const d of devs) if (d.kind === 'x') {
+    const sub = d.dirs ? null : ast.subckts[d.model.toLowerCase()];
+    const pd = sub ? pinDirs(sub, ast) : {};
+    const side = { l: [], r: [], t: [], b: [] };
+    Object.keys(d.pins).forEach((p, i, all) => {
+      const dir = d.dirs ? d.dirs[p] : pd[p.toLowerCase()] || (rail(d.pins[p]) === 'p' ? 'power' : rail(d.pins[p]) === 'g' ? 'ground' : isBulkName(nets[d.pins[p]].name) ? 'bulk' : guess.get(d)?.[p] || (i < all.length / 2 ? 'in' : 'out'));
+      side[{ in: 'l', out: 'r', io: i < all.length / 2 ? 'l' : 'r', power: 't', ground: 'b', bulk: 'b' }[dir]].push(p);
+    });
+    if (!side.l.length && side.r.length > 1) side.l = side.r.splice(0, side.r.length >> 1);
+    d.side = side; d.sub = sub || null;
+  }
+  const order = ['互補輸入對', '分裂輸入對', '差動對', '浮動偏壓對', '交叉耦合對', '電流鏡', '共閘極電流源', '疊接', '反相器', 'MOS 電容', '傳輸閘', '開關', '回授/補償電容', '回授元件'];
+  const at = x => order.findIndex(o => x.type.startsWith(o));
+  structures.sort((x, y) => at(x) - at(y));
+  return { cell, devs, nets, power, ground, pwr, gnd, structures, hiddenBulk, vert, flat: two.filter(d => d.flat), blocks: devs.filter(d => d.kind === 'x'), rail };
+}
+
+
+// Symbol geometry in grid units. Pins, body and text boxes shared by placement, routing, drawing and checking.
+
+const textW = s => {
+  let w = 0;
+  for (const ch of String(s)) w += ch.charCodeAt(0) > 0x2e80 ? 1.25 : /[MWmw%]/.test(ch) ? 0.95 : /[iljI.,'|:\/]/.test(ch) ? 0.42 : 0.72;
+  return w;
+};
+const DIRV = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+
+
+function blockSize(d) {
+  const lw = Math.max(0, ...d.side.l.map(textW)), rw = Math.max(0, ...d.side.r.map(textW));
+  const mid = Math.max(textW(d.model), textW(d.name), textW(d.value || ''), (d.side.t.length - 1) * 4, (d.side.b.length - 1) * 4);
+  const hw = Math.max(4, Math.ceil((lw + rw + mid + 2.4) / 2));
+  const n = Math.max(d.side.l.length, d.side.r.length, 1);
+  return { hw, hh: Math.max(n + 1, 3), shift: (lw - rw) / 2 };
+}
+
+// g = {x, y, flip}; returns {pins:{p:{x,y,o}}, body:[x0,y0,x1,y1], texts:[{x,y,s,a,w,cls}]}
+function shape(d, g) {
+  const pins = {}, texts = [], { x, y } = g, f = g.flip ? -1 : 1;
+  const P = (p, dx, dy, o) => { pins[p] = { x: x + dx, y: y + dy, o }; };
+  const T = (dx, dy, s, a, cls) => { if (s) texts.push({ x: x + dx, y: y + dy, s, a, w: textW(s), cls }); };
+  let body;
+  if (d.kind === 'x') {
+    const { hw, hh, shift } = blockSize(d);
+    const put = (list, fn) => list.forEach((p, i) => fn(p, 2 * i - (list.length - 1)));
+    put(d.side.l, (p, k) => P(p, -(hw + 1) * f, k, f > 0 ? 2 : 0));
+    put(d.side.r, (p, k) => P(p, (hw + 1) * f, k, f > 0 ? 0 : 2));
+    put(d.side.t, (p, k) => P(p, 2 * k, -hh - 1, 3));
+    put(d.side.b, (p, k) => P(p, 2 * k, hh + 1, 1));
+    body = [x - hw, y - hh, x + hw, y + hh];
+    return { pins, body, texts, hw, hh, shift: shift * f };
+  }
+  if (isTran(d) && !d.flat) {
+    const top = d.path[0], bot = d.path[1];
+    P(top, 0, -3, 3); P(bot, 0, 3, 1);
+    P(ctl(d), -3 * f, 0, f > 0 ? 2 : 0);
+    let tx = 1;
+    if (isMos(d) && d.bulk === 'pin') { P('b', 2 * f, 0, f > 0 ? 0 : 2); }
+    if (isMos(d) && d.bulk === 'tie') tx = 1.6;
+    const thru = d.thru ? { x: x + (d.bulk === 'tie' ? 2 : 1) * f, y, o: f > 0 ? 0 : 2 } : null; // gate line carried on past the channel
+    body = f > 0 ? [x - 2, y - 2, x + (tx > 1 || d.bulk === 'pin' ? 1 : 0), y + 2] : [x - (tx > 1 || d.bulk === 'pin' ? 1 : 0), y - 2, x + 2, y + 2];
+    const a = f > 0 ? 'start' : 'end', dy = d.bulk === 'pin' ? -2.1 : 0;
+    if (d.level) { const b = f > 0 ? 'end' : 'start'; T(-2.5 * f, -1.4, d.name, b, 'name'); T(-2.5 * f, 1.4, d.value, b, 'val'); } // above and below the level input line
+    else if (d.value || thru) { const k = thru ? 1.05 : 0.75; T(tx * f, dy - k, d.name, a, 'name'); T(tx * f, dy + k, d.value, a, 'val'); } else T(tx * f, dy, d.name, a, 'name');
+    if (isBjt(d)) texts.forEach(t => { t.x += 0.6 * f; });
+    return { pins, body, texts, thru };
+  }
+  if (isTran(d)) { // lying flat, gate up unless g.down
+    const v = g.down ? -1 : 1;
+    P(f > 0 ? drn(d) : src(d), -3, 0, 2); P(f > 0 ? src(d) : drn(d), 3, 0, 0);
+    P(ctl(d), 0, -3 * v, v > 0 ? 3 : 1);
+    if (d.bulk === 'pin') P('b', 0, 2 * v, v > 0 ? 1 : 3);
+    body = v > 0 ? [x - 2, y - 2, x + 2, y + (d.bulk === 'pin' ? 1 : 0)] : [x - 2, y - (d.bulk === 'pin' ? 1 : 0), x + 2, y + 2];
+    const s = d.name + (d.value ? '  ' + d.value : '');
+    if (d.bulk === 'pin') T(0.8, 1.6 * v, s, 'start', 'name'); else T(0, 1.3 * v, s, 'middle', 'name');
+    return { pins, body, texts };
+  }
+  if (!d.flat) {
+    P(d.path[0], 0, -3, 3); P(d.path[1], 0, 3, 1);
+    body = d.moscap ? [x - 2, y - 2, x + 2, y + 2] : [x - 1, y - 2, x + 1, y + 2];
+    const tx = d.moscap ? 2.6 : d.kind === 'v' || d.kind === 'i' ? 2 : 1.6, a = f > 0 ? 'start' : 'end';
+    if (d.value) { T(tx * f, -0.75, d.name, a, 'name'); T(tx * f, 0.75, d.value, a, 'val'); } else T(tx * f, 0, d.name, a, 'name');
+    return { pins, body, texts };
+  }
+  P(d.path[0], -3 * f, 0, f > 0 ? 2 : 0); P(d.path[1], 3 * f, 0, f > 0 ? 0 : 2);
+  body = d.moscap ? [x - 2, y - 1.8, x + 2, y + 1.8] : [x - 2, y - 1, x + 2, y + 1];
+  const lbl = d.name + (d.value ? '  ' + d.value : '');
+  if (g.hang) { // beside the gate tap, leaving the space under the capacitor to the feedback wire
+    const k = g.hang.s, a = k > 0 ? 'end' : 'start';
+    if (d.value) { T(-3.6 * k, -0.75, d.name, a, 'name'); T(-3.6 * k, 0.75, d.value, a, 'val'); } else T(-3.6 * k, 0, d.name, a, 'name');
+  }
+  else T(0, d.moscap ? -2.8 : -2, d.name + (d.value ? '  ' + d.value : ''), 'middle', 'name');
+  return { pins, body, texts };
+}
+const textBox = t => {
+  const x0 = t.a === 'start' ? t.x : t.a === 'end' ? t.x - t.w : t.x - t.w / 2;
+  return [x0, t.y - 0.6, x0 + t.w, t.y + 0.6];
+};
+function extent(d, g) {
+  const s = shape(d, g);
+  let [a, b, c, e] = s.body;
+  for (const p of Object.values(s.pins)) { a = Math.min(a, p.x); c = Math.max(c, p.x); b = Math.min(b, p.y); e = Math.max(e, p.y); }
+  for (const t of s.texts) { const q = textBox(t); a = Math.min(a, q[0]); c = Math.max(c, q[2]); b = Math.min(b, q[1]); e = Math.max(e, q[3]); }
+  return [Math.floor(a), Math.floor(b), Math.ceil(c), Math.ceil(e)];
+}
+
+// Rule-based placement. prepare() derives everything independent of x; realize() turns an ordering into coordinates.
+
+
+
+function prepare(A) {
+  const { nets, vert, flat, blocks, rail, devs } = A;
+  const up = d => d.pins[d.path[0]], lo = d => d.pins[d.path[1]];
+  const above = {}, below = {}; // per net: devices ending on it from above / starting below it
+  for (const d of vert) { (above[lo(d)] ||= []).push(d); (below[up(d)] ||= []).push(d); }
+  const U = n => (rail(n) ? [] : above[n] || []), L = n => (rail(n) ? [] : below[n] || []);
+
+  // Rows: P-type hangs from the supply, N-type stands on ground.
+  const depth = (get) => {
+    const memo = new Map(), st = new Set();
+    const f = d => {
+      if (memo.has(d)) return memo.get(d);
+      if (st.has(d)) return 0;
+      st.add(d);
+      const v = Math.max(0, ...get(d).filter(q => q.dc && q !== d && !st.has(q)).map(q => 1 + f(q)));
+      st.delete(d); memo.set(d, v);
+      return v;
+    };
+    return f;
+  };
+  const du = depth(d => U(up(d))), dl = depth(d => L(lo(d)));
+  const K = Math.max(1, ...vert.map(d => (d.dc ? du(d) + dl(d) + 1 : 1)));
+  for (const d of vert) {
+    const top = du(d), bot = K - 1 - dl(d);
+    if (rail(up(d)) === 'p' && rail(lo(d)) === 'g') d.row = K - 1;
+    else if (rail(up(d)) === 'p') d.row = 0;
+    else if (rail(lo(d)) === 'g') d.row = K - 1;
+    else if (isTran(d)) d.row = isP(d) ? top : bot;
+    else d.row = top < dl(d) ? top : bot;
+  }
+  const partner = d => devs[d.dp ?? d.xc];
+  for (const d of vert) if (partner(d) && !partner(d).flat) d.row = isP(d) ? Math.max(d.row, partner(d).row) : Math.min(d.row, partner(d).row);
+
+  // A lone transistor on a rail moves level with the one it shares its gate with, so the gate line runs straight.
+  for (const d of vert) if (isTran(d) && !partner(d) && rail(d.pins[src(d)]) && d.pins[drn(d)] !== d.pins[ctl(d)] && !rail(d.pins[ctl(d)])) {
+    const same = nets[d.pins[ctl(d)]].pins.filter(q => q.d !== d && isTran(q.d) && !q.d.flat && q.p === ctl(q.d) && isP(q.d) === isP(d)).map(q => q.d);
+    if (!same.length || same.some(q => q.row === d.row)) continue;
+    const r = same[0].row, near = isP(d) ? L(lo(d)) : U(up(d));
+    if (same.every(q => q.row === r) && near.every(q => (isP(d) ? q.row > r : q.row < r))) d.row = r;
+  }
+
+  // Strands (columns) and tails (centred parents)
+  const next = new Map(), prev = new Map(), tails = new Map();
+  for (const n in nets) {
+    let u = U(n).slice(), l = L(n).slice();
+    if (!u.length || !l.length) continue;
+    const commonN = u.filter(d => isTran(d) && !isP(d)), commonP = l.filter(d => isTran(d) && isP(d));
+    const dcL = l.filter(d => d.dc && !commonP.includes(d)), dcU = u.filter(d => d.dc && !commonN.includes(d));
+    const bestTail = a => a.find(isTran) || a[0];
+    if (commonN.length > 1 && dcL.length) { const t = bestTail(dcL.filter(d => !isTran(d) || !isP(d)).length ? dcL.filter(d => !isTran(d) || !isP(d)) : dcL); tails.set(t, commonN); u = u.filter(d => !commonN.includes(d)); l = l.filter(d => d !== t); }
+    else if (commonP.length > 1 && dcU.length) { const t = bestTail(dcU); tails.set(t, commonP); l = l.filter(d => !commonP.includes(d)); u = u.filter(d => d !== t); }
+    const cand = [];
+    for (const a of u) for (const b of l) {
+      if (a.row >= b.row && a.dc && b.dc) continue;
+      let s = 5;
+      if (isTran(a) && isTran(b)) s = a.kind === b.kind ? 10 : isP(a) && !isP(b) ? 8 : 6;
+      if (a.inv === b.id) s = 12;
+      if (isTran(a) && isTran(b) && !isP(a) && !isP(b) && partner(b) && !partner(a) && u.length > 1) s -= 1;
+      if (a.mate !== undefined || b.mate !== undefined) s -= 4; // inputs fold into a branch, they do not belong to it
+      for (const [d, k] of [[a, u], [b, l]]) if (k.length > 1 && isTran(d) && rail(d.pins[ctl(d)])) s += 0.5; // a gate tied to a rail makes a plain load: it completes the column, one driven from elsewhere stands by its driver
+      if (!a.dc || !b.dc) s = !a.dc && !b.dc ? 4 : 1;
+      if (a.row >= b.row) continue;
+      cand.push({ a, b, s });
+    }
+    cand.sort((x, y) => y.s - x.s);
+    for (const { a, b, s } of cand) if (!next.has(a) && !prev.has(b) && !(s === 1 && (u.length > 1 || l.length > 1))) { next.set(a, b); prev.set(b, a); }
+  }
+  const strands = [], strandOf = new Map();
+  for (const d of vert) if (!prev.has(d)) {
+    const s = { devs: [], id: strands.length };
+    for (let q = d; q && !strandOf.has(q); q = next.get(q)) { s.devs.push(q); strandOf.set(q, s); }
+    strands.push(s);
+  }
+  // A tail's strand is centred only if none of its own children live in it.
+  const parents = [];
+  for (const [t, kids] of tails) {
+    const ts = strandOf.get(t), ks = [...new Set(kids.map(d => strandOf.get(d)))].filter(s => s !== ts);
+    const reaches = (s, seen = new Set()) => s === ts || (!seen.has(s) && (seen.add(s), (s.kids || []).some(k => reaches(k, seen))));
+    if (ks.length > 1 && !ts.kids && !ks.some(k => reaches(k))) { ts.kids = ks; parents.push(ts); }
+  }
+  const root = s => { while (s.g && s.g !== s) s = s.g; return s; };
+  strands.forEach(s => { s.g = s; });
+  for (const p of parents) for (const k of p.kids) { const a = root(p), b = root(k); if (a !== b) { if (a.id < b.id) b.g = a; else a.g = b; } }
+  // Complementary input pairs: all four inputs on one level, tail sources above and below, so both input lines run level.
+  const quads = [], mid = (K - 1) / 2;
+  for (const p of vert) if (isP(p) && p.mate !== undefined && p.id < p.dp) {
+    const P2 = [p, devs[p.dp]], N2 = P2.map(d => devs[d.mate]), all = [...P2, ...N2], cols = all.map(d => strandOf.get(d));
+    const pa = [P2, N2].map(k => parents.find(t => t.kids.length === 2 && k.every(d => t.kids.includes(strandOf.get(d)))));
+    if (new Set(cols).size !== 4 || !pa[0] || !pa[1] || pa[0] === pa[1]) continue;
+    if (!all.every((d, i) => { const s = cols[i].devs, k = s.indexOf(d); return (!s[k - 1] || s[k - 1].row < mid) && (!s[k + 1] || s[k + 1].row > mid); })) continue;
+    if (pa[0].devs[pa[0].devs.length - 1].row >= mid || pa[1].devs[0].row <= mid) continue;
+    all.forEach(d => { d.row = mid; d.level = true; });
+    const [o, i] = N2.some(d => d.bulk === 'pin') && !P2.some(d => d.bulk === 'pin') ? [P2, N2] : [N2, P2]; // the outer pair passes the input line on to the inner pair
+    if (!o.some(d => d.bulk === 'pin')) o.forEach(d => { d.thru = true; });
+    const a = root(pa[0]), b = root(pa[1]); if (a !== b) { if (a.id < b.id) b.g = a; else a.g = b; }
+    quads.push([o[0], i[0], i[1], o[1]].map(d => strandOf.get(d)));
+  }
+  // Split inputs: the pair that feeds the far branches outside, the pair with its own load inside, one level line per side.
+  const splits = [];
+  for (const id of new Set(vert.filter(d => d.split !== undefined).map(d => d.split))) {
+    const g = vert.filter(d => d.split === id), len = d => strandOf.get(d).devs.length, gate = d => d.pins[ctl(d)];
+    const l = g.filter(d => gate(d) === gate(g[0])).sort((a, b) => len(a) - len(b)), r = g.filter(d => gate(d) !== gate(g[0])).sort((a, b) => len(a) - len(b));
+    const q = [l[0], l[1], r[1], r[0]];
+    if (new Set(q.map(d => strandOf.get(d))).size !== 4 || new Set(g.map(d => d.row)).size !== 1) continue;
+    g.forEach(d => { d.level = true; }); if (l[0].bulk !== 'pin' && r[0].bulk !== 'pin') l[0].thru = r[0].thru = true;
+    splits.push(q.map(d => strandOf.get(d)));
+  }
+  const items = [], groupOf = new Map();
+  for (const s of strands) {
+    const r = root(s);
+    if (!groupOf.has(r)) { const it = { type: 'group', strands: [], leaves: [], tails: [] }; groupOf.set(r, it); items.push(it); }
+    groupOf.get(r).strands.push(s);
+  }
+  for (const it of items) {
+    const seen = new Set(), isKid = new Set(it.strands.flatMap(s => s.kids || []));
+    const visit = s => {
+      if (seen.has(s)) return;
+      seen.add(s);
+      if (s.kids) { s.kids.forEach(visit); it.tails.push(s); } else it.leaves.push(s);
+    };
+    it.strands.filter(s => s.kids && !isKid.has(s)).forEach(visit);
+    it.strands.forEach(visit);
+  }
+
+  for (const it of items) for (const q of quads) if (it.leaves.length === 4 && q.every(s => it.leaves.includes(s))) { it.leaves = q; it.quad = true; }
+  for (const it of items) for (const q of splits) if (it.leaves.length === 4 && q.every(s => it.leaves.includes(s))) { it.leaves = q; it.split = true; }
+  // The two branches such inputs fold into stand side by side as mirror images, output on the right.
+  for (const it of items.slice()) if (it.quad) {
+    const sides = [[0, 1], [3, 2]].map(k => k.map(i => it.leaves[i].devs.find(d => d.mate !== undefined).pins[drn(it.leaves[i].devs.find(d => d.mate !== undefined))]));
+    const br = sides.map(dr => items.find(o => o !== it && o.strands?.length === 1 && dr.every(n => o.strands[0].devs.some(d => up(d) === n || lo(d) === n))));
+    if (!br[0] || !br[1] || br[0] === br[1]) continue;
+    const outs = b => b.strands[0].devs.some(d => nets[up(d)].dir === 'out' || nets[lo(d)].dir === 'out');
+    if (outs(br[0]) && !outs(br[1])) br.reverse();
+    const [l, r] = br.map(b => b.strands[0]);
+    items.push({ type: 'group', strands: [l, r], leaves: [l, r], tails: [], fold: [l, r] });
+    br.forEach(b => { b.gone = true; });
+  }
+  for (let i = items.length - 1; i >= 0; i--) if (items[i].gone) items.splice(i, 1);
+
+  // Blocks, ranked along the signal flow; equal ranks are stacked.
+  const fb = new Map();
+  const nb = blocks.length, drives = blocks.map(() => new Set());
+  for (const b of blocks) for (const p of b.side.r) for (const q of nets[b.pins[p]].pins)
+    if (q.d.kind === 'x' && q.d !== b && q.d.side.l.includes(q.p) && !rail(b.pins[p])) drives[blocks.indexOf(b)].add(blocks.indexOf(q.d));
+  const state = Array(nb).fill(0), fwd = blocks.map(() => []), topo = [];
+  const dfs = i => { state[i] = 1; for (const j of drives[i]) if (state[j] !== 1) { fwd[i].push(j); if (!state[j]) dfs(j); } state[i] = 2; topo.unshift(i); };
+  const fed = i => blocks[i].side.l.some(p => nets[blocks[i].pins[p]].dir === 'in');
+  [...Array(nb).keys()].sort((a, b) => fed(b) - fed(a) || a - b).forEach(i => { if (!state[i]) dfs(i); });
+  const rank = Array(nb).fill(0);
+  for (const i of topo) for (const j of fwd[i]) rank[j] = Math.max(rank[j], rank[i] + 1);
+  const linked = blocks.map((b, i) => drives[i].size || drives.some(s => s.has(i)));
+  const cols = {};
+  // A block that only drives earlier stages is feedback: turn it round and hang it under its target.
+  const under = new Map();
+  blocks.forEach((b, i) => { if (drives[i].size && !fwd[i].length && rank[i] > 1 && b.side.r.every(p => nets[b.pins[p]].dir !== 'out')) { const t = [...drives[i]].sort((x, y) => rank[x] - rank[y])[0]; if (!under.has(t) && ![...under.values()].includes(t)) under.set(i, t); } });
+  blocks.forEach((b, i) => { if (!under.has(i)) (cols[linked[i] ? rank[i] : 'x' + i] ||= []).push(b); });
+  for (const k of Object.keys(cols).sort((a, b) => (+a || 0) - (+b || 0))) items.push({ type: 'blocks', blocks: cols[k], over: [], under: blocks.filter((b, i) => under.has(i) && cols[k].includes(blocks[under.get(i)])) });
+
+  // Flat parts: feedback over a block, parallel parts stacked, others own a column.
+  const key = d => [d.pins[d.path[0]], d.pins[d.path[1]]].sort().join('|'), para = {};
+  for (const d of flat) {
+    const miller = d.kind === 'c' && vert.some(t => isTran(t) && ((t.pins[ctl(t)] === up(d) && t.pins[drn(t)] === lo(d)) || (t.pins[ctl(t)] === lo(d) && t.pins[drn(t)] === up(d))));
+    if (miller) d.miller = vert.find(t => isTran(t) && [up(d), lo(d)].includes(t.pins[ctl(t)]) && [up(d), lo(d)].includes(t.pins[drn(t)]) && t.pins[ctl(t)] !== t.pins[drn(t)]);
+    const b = !isTran(d) && !miller && blocks.find(b => { const v = Object.values(b.pins); return v.includes(up(d)) && v.includes(lo(d)); });
+    if (b) { const it = items.find(i => i.blocks?.includes(b)); it.over.push({ d, b }); continue; }
+    if (para[key(d)]) para[key(d)].devs.push(d);
+    else items.push((para[key(d)] = { type: 'flat', devs: [d] }));
+  }
+  // Series flat parts (Rz-Cc, sense resistors) travel together as one chain.
+  const flats = items.filter(i => i.type === 'flat' && i.devs.length === 1 && !isTran(i.devs[0]));
+  for (const n of Object.values(nets)) {
+    if (n.rail) continue;
+    const its = flats.filter(i => !i.gone && n.pins.some(q => i.devs.includes(q.d)));
+    if (its.length !== 2 || n.pins.some(q => !flat.includes(q.d) && !(isTran(q.d) && q.p === ctl(q.d)))) continue;
+    if (n.pins.filter(q => flat.includes(q.d)).length !== 2) continue;
+    const [a, b] = its, endAt = (i, d) => i.devs[i.devs.length - 1] === d, hit = i => n.pins.find(q => i.devs.includes(q.d)).d;
+    const A1 = endAt(a, hit(a)) ? a.devs : a.devs.slice().reverse(), B1 = b.devs[0] === hit(b) ? b.devs : b.devs.slice().reverse();
+    a.devs = A1.concat(B1); a.chain = true; b.gone = true;
+  }
+  for (let i = items.length - 1; i >= 0; i--) if (items[i].gone) items.splice(i, 1);
+  for (const it of items) if (it.type === 'flat' && !it.chain) it.devs.sort((a, b) => (isMos(b) && isP(b)) - (isMos(a) && isP(a)));
+  items.forEach((it, i) => { it.id = i; });
+  // A capacitor from gate to drain hangs between the gate line and the output column of its transistor.
+  const held = new Set();
+  for (const it of items) { const m = it.type === 'flat' && !it.chain && it.devs.length === 1 && it.devs[0].miller; if (m && !m.flat && !m.level && !held.has(m)) { held.add(m); it.hang = m; } }
+  const linkedV = new Set([...next].map(([a, b]) => `${a.id}|${b.id}`));
+  return { A, items, strands, strandOf, K, next, linkedV };
+}
+
+const itemEnds = it => {
+  const a = it.devs[0], z = it.devs[it.devs.length - 1], e = d => [d.pins[d.path[0]], d.pins[d.path[1]]];
+  if (!it.chain) return e(a);
+  const inner = (d, q) => e(d).find(n => !e(q).includes(n)) ?? e(d)[0];
+  return [inner(a, it.devs[1]), inner(z, it.devs[it.devs.length - 2])];
+};
+const chainX = it => {
+  if (!it.chain) return it.devs.map(() => 0);
+  const xs = []; let right = 0;
+  it.devs.forEach((d, i) => { const e = extent(d, { x: 0, y: 0 }); const x = i ? right + 2 - e[0] : 0; xs.push(x); right = x + e[2]; });
+  return it.rev ? xs.map(x => xs[xs.length - 1] - x) : xs;
+};
+
+function realize(plan, prm) {
+  const { A, items, K, next } = plan, { nets, devs, rail } = A;
+  const P = 6 + prm.rowGap, H = P / 2, geo = new Map();
+  const midY = ((K - 1) * P) / 2;
+  const order = prm.order.map(i => items[i]);
+
+  // Ordinal positions decide which way gates face.
+  const ord = new Map(), leavesOf = new Map();
+  let o = 0;
+  for (const it of order) {
+    if (it.type === 'group') {
+      const lv = prm.mirror.has(it.id) ? it.leaves.slice().reverse() : it.leaves;
+      leavesOf.set(it, lv);
+      lv.forEach(s => { s.o = o; o += 2; });
+      it.tails.forEach(t => { t.o = t.kids.reduce((a, k) => a + k.o, 0) / t.kids.length; });
+      it.strands.forEach(s => s.devs.forEach(d => ord.set(d, s.o)));
+    } else { for (const d of it.devs || it.blocks.concat(it.under, it.over.map(q => q.d))) ord.set(d, o); o += 2; }
+  }
+  for (const it of items) if (it.chain) it.rev = prm.mirror.has(it.id);
+  const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+  const gateFlip = d => {
+    if (prm.flip.has(d.id)) return prm.flip.get(d.id);
+    const me = ord.get(d), pr = devs[d.dp ?? d.xc];
+    if (pr && !pr.flat && ord.get(pr) !== me) { const left = me < ord.get(pr); return d.dp !== undefined ? !left : left; }
+    const fold = order.find(i => i.fold?.some(s => s.devs.includes(d)))?.fold;
+    if (fold) return fold[0].devs.includes(d); // the two branches mirror each other
+    const n = nets[d.pins[ctl(d)]], oth = n.pins.filter(q => q.d !== d && !(q.p === 'b' && isMos(q.d)) && ord.get(q.d) !== me);
+    const it = order.find(i => i.type === 'group' && i.strands.includes(plan.strandOf.get(d)));
+    const lone = () => (it.leaves.length > 1 ? me > (it.lo + it.hi) / 2 : false);
+    it.lo = Math.min(...it.leaves.map(s => s.o)); it.hi = Math.max(...it.leaves.map(s => s.o));
+    if (n.rail) return lone();
+    if (!oth.length) return lone();
+    const same = oth.filter(q => it.strands.includes(plan.strandOf.get(q.d)));
+    const drv = oth.filter(q => isTran(q.d) ? q.p === drn(q.d) : q.d.kind === 'x' ? q.d.side.r.includes(q.p) : true);
+    if (n.dir === 'in' && !same.length && !drv.length) return lone();
+    const use = same.length ? same : drv.length ? drv : oth;
+    return mean(use.map(q => ord.get(q.d))) > me;
+  };
+
+  // y of upright parts is fixed by rows.
+  for (const it of items) if (it.type === 'group') for (const s of it.strands) for (const d of s.devs)
+    geo.set(d, { x: 0, y: d.row * P, flip: isTran(d) ? gateFlip(d) : prm.flip.has(d.id) ? prm.flip.get(d.id) : it.leaves.length > 1 && s.o < mean(it.leaves.map(l => l.o)) });
+
+  // Vertical spans of each net (for aligning flat parts and blocks).
+  const spans = {};
+  const addSpan = (n, a, b, w = 0) => (spans[n] ||= []).push([Math.min(a, b), Math.max(a, b), w]);
+  for (const [d, g] of geo) { const s = shape(d, g); for (const p in s.pins) addSpan(d.pins[p], s.pins[p].y, s.pins[p].y); }
+  for (const [a, b] of next) addSpan(a.pins[a.path[1]], geo.get(a).y + 3, geo.get(b).y - 3);
+  const off = (n, y) => {
+    if (!spans[n] || rail(n)) return null;
+    const D = spans[n].map(([a, b]) => (y < a ? a - y : y > b ? y - b : a !== b && (y === a || y === b) ? 0.3 : 0));
+    return Math.min(...D) + 0.12 * D.reduce((p, q) => p + q, 0);
+  };
+  // Blocks: line their pins up with what already has a height.
+  const anyV = A.vert.length > 0, bspan = {};
+  for (const it of order.slice().reverse()) if (it.type === 'blocks') { // from the output back: each block lines up with what it drives
+    const tall = it.blocks.map(b => blockSize(b).hh), tot = tall.reduce((a, h) => a + 2 * h + 8, -8);
+    let y = Math.round(midY - tot / 2);
+    it.blocks.forEach((b, i) => {
+      let cy = y + tall[i];
+      const s = shape(b, { x: 0, y: 0 });
+      if (it.blocks.length === 1 || i === 0) for (const p of b.side.r.concat(b.side.l)) {
+        const sp = b.side.r.includes(p) && bspan[b.pins[p]] || spans[b.pins[p]]; // a block it drives sets the height before a transistor does
+        if (sp && !rail(b.pins[p])) { const m = sp.reduce((a, q) => (Math.abs((q[0] + q[1]) / 2 - s.pins[p].y - cy) < Math.abs((a[0] + a[1]) / 2 - s.pins[p].y - cy) ? q : a)); cy = Math.round((m[0] + m[1]) / 2) - s.pins[p].y; break; }
+      }
+      geo.set(b, { x: 0, y: cy });
+      y = cy + tall[i] + 8;
+      const q = shape(b, geo.get(b));
+      for (const p in q.pins) { addSpan(b.pins[p], q.pins[p].y, q.pins[p].y); if (b.side.l.includes(p)) (bspan[b.pins[p]] ||= []).push([q.pins[p].y, q.pins[p].y]); }
+    });
+    for (const b of it.under) {
+      const h = blockSize(b).hh; geo.set(b, { x: 0, y: y + h, flip: true }); y += 2 * h + 8;
+      const q = shape(b, geo.get(b)); for (const p in q.pins) addSpan(b.pins[p], q.pins[p].y, q.pins[p].y);
+    }
+    const cnt = new Map();
+    for (const { d, b } of it.over) { const k = cnt.get(b) || 0; cnt.set(b, k + 1); geo.set(d, { x: 0, y: geo.get(b).y - blockSize(b).hh - 5 - (b.side.t.length ? 3 : 0) - 5 * k }); }
+  }
+  // Flat parts: pick the height that needs the least vertical wire.
+  let todo = order.filter(i => i.type === 'flat' && !prm.tuck.has(i.id));
+  const yLo = A.power && anyV ? -3 : -H, yHi = (K - 1) * P + 3;
+  while (todo.length) {
+    const sc = it => { const d = it.devs[0]; return (off(d.pins[d.path[0]], 0) !== null) + (off(d.pins[d.path[1]], 0) !== null); };
+    todo.sort((a, b) => sc(b) - sc(a));
+    const it = todo.shift(), d = it.devs[0], [n1, n2] = itemEnds(it);
+    const ys = new Set();
+    for (const n of [n1, n2]) if (spans[n] && !rail(n)) for (const [a, b] of spans[n]) { ys.add(a); ys.add(b); ys.add(Math.round((a + b) / 2)); }
+    for (let k = -1; k < 2 * K; k++) ys.add(k * H);
+    let best = null;
+    const need = it.chain ? 0 : (it.devs.length - 1) * 3;
+    for (const y of [...ys].sort((a, b) => a - b)) {
+      if (y - need < yLo || y + need > yHi) continue;
+      const c = (off(n1, y) ?? 0) + (off(n2, y) ?? 0) + Math.abs(y - midY) * 0.001 + (y % H ? 0.1 : 0);
+      if (!best || c < best.c - 1e-9) best = { y, c };
+    }
+    const y0 = best ? best.y : midY, tran = isTran(d);
+    it.devs.forEach((q, i) => {
+      const y = it.chain ? y0 : y0 + Math.round((i - (it.devs.length - 1) / 2) * 6);
+      geo.set(q, { x: 0, y, down: tran && it.devs.length > 1 && i === it.devs.length - 1 });
+    });
+    for (const q of it.devs) { addSpan(q.pins[q.path[0]], y0, y0); addSpan(q.pins[q.path[1]], y0, y0); }
+  }
+
+  // A differential input keeps free space beside its gate, so its name can sit at the end of a level line.
+  const hung = new Map(order.filter(i => i.hang && prm.tuck.has(i.id)).map(i => [i.hang, i]));
+  const hangAt = (t, g) => { // geometry of the capacitor held by transistor t
+    const c = hung.get(t).devs[0], s = g.flip ? -1 : 1, v = shape(t, g).pins[drn(t)].y > g.y ? 1 : -1;
+    return [c, { x: g.x - 3 * s, y: g.y + 5 * v, flip: (c.pins[c.path[0]] === t.pins[ctl(t)]) !== s > 0, hang: { s, v } }];
+  };
+  const room = (d, g) => {
+    const r = [extent(d, g)], n = isTran(d) && d.dp !== undefined && nets[d.pins[ctl(d)]];
+    if (n && pairInput(n) && (d.mate === undefined || d.thru)) { const x = shape(d, g).pins[ctl(d)].x, w = Math.ceil(textW(n.name) + 1.4); r.push(g.flip ? [x, g.y - 1, x + w, g.y + 1] : [x - w, g.y - 1, x, g.y + 1]); }
+    if (hung.has(d)) { const e = extent(...hangAt(d, g)); r.push([e[0] - 1, e[1], e[2], e[3]]); }
+    return r;
+  };
+  // x by sliding each item left until it touches what is already there.
+  const placed = [];
+  const fit = (rects, gap) => {
+    let x = -1e9;
+    for (const [a, b, , e] of rects) for (const [, pb, pc, pe] of placed) if (b - 2 <= pe && pb <= e + 2) x = Math.max(x, pc + gap - a);
+    return x;
+  };
+  let axis = -1e9;
+  for (const it of order) {
+    let ds, rel = new Map();
+    if (it.type === 'group') {
+      ds = it.strands.flatMap(s => s.devs);
+      const lv = leavesOf.get(it);
+      let extra = 0, ok = false;
+      while (!ok && extra < 20) {
+        const done = [];
+        const slot = s => s.devs.flatMap(d => room(d, { ...geo.get(d), x: 0 }));
+        lv.forEach((s, i) => {
+          let x = i ? lv[i - 1].x + 8 + extra : 0;
+          for (const [a, b, , e] of slot(s)) for (const [, pb, pc, pe] of done) if (b - 1 <= pe && pb <= e + 1) x = Math.max(x, pc + prm.gap - a);
+          if (i && (x - lv[i - 1].x) % 2) x++;
+          s.x = x;
+          for (const r of slot(s)) done.push([r[0] + x, r[1], r[2] + x, r[3]]);
+        });
+        if (it.quad || it.split) { // equal spacing on both sides of the axis
+          const [a, b, c, e] = lv, w = Math.max(b.x - a.x, e.x - c.x), m = c.x - b.x;
+          b.x = a.x + w; c.x = b.x + m; e.x = c.x + w;
+          done.length = 0; lv.forEach(s => slot(s).forEach(r => done.push([r[0] + s.x, r[1], r[2] + s.x, r[3]])));
+        }
+        ok = true;
+        for (const t of it.tails) {
+          t.x = Math.round(mean(t.kids.map(k => k.x)));
+          for (const r of slot(t)) {
+            const q = [r[0] + t.x, r[1], r[2] + t.x, r[3]];
+            const hits = () => done.some(p => q[0] <= p[2] + 1 && p[0] <= q[2] + 1 && q[1] <= p[3] && p[1] <= q[3]);
+            if (hits()) ok = false;
+            if (extra >= 18) while (hits()) { t.x++; q[0]++; q[2]++; } // no centred slot exists: take the next free one
+            done.push(q);
+          }
+        }
+        if (!ok) extra += 2;
+      }
+      it.strands.forEach(s => s.devs.forEach(d => rel.set(d, s.x)));
+    } else if (it.type === 'blocks') { ds = it.blocks.concat(it.under, it.over.map(q => q.d)); ds.forEach(d => rel.set(d, 0)); }
+    else if (prm.tuck.has(it.id)) continue;
+    else { ds = it.devs; chainX(it).forEach((x, i) => rel.set(ds[i], x)); }
+    const rects = ds.flatMap(d => room(d, { ...geo.get(d), x: rel.get(d) }));
+    if (it.type === 'group') for (const s of it.strands) for (let k = 0; k + 1 < s.devs.length; k++) // the wire inside a column is taken space too
+      rects.push([s.x - 1, geo.get(s.devs[k]).y + 3, s.x + 1, geo.get(s.devs[k + 1]).y - 3]);
+    let x = placed.length ? Math.max(fit(rects, prm.gap), axis + 7 - Math.min(...rel.values())) : 0;
+    ds.forEach(d => { geo.get(d).x = rel.get(d) + x; });
+    rects.forEach(r => placed.push([r[0] + x, r[1], r[2] + x, r[3]]));
+    axis = Math.max(axis, Math.max(...rel.values()) + x);
+  }
+  // Tucked parts: slip into free space halfway between the two nets they join.
+  for (const it of hung.values()) { const [c, g] = hangAt(it.hang, geo.get(it.hang)); geo.set(c, g); placed.push(extent(c, g)); }
+  for (const it of order) if (it.type === 'flat' && prm.tuck.has(it.id) && !(it.hang && hung.get(it.hang) === it)) {
+    const [n1, n2] = itemEnds(it), at = n => { const r = []; for (const q of nets[n].pins) if (geo.has(q.d) && !it.devs.includes(q.d) && placed.length) { const s = shape(q.d, geo.get(q.d)).pins[q.p]; if (s) r.push(s); } return r; };
+    const p1 = at(n1), p2 = at(n2);
+    let best = null, mid = 0;
+    if (p1.length && p2.length) { let w = 1e9; for (const a of p1) for (const b of p2) { const m = Math.abs(a.x - b.x) + 0.5 * Math.abs(a.y - b.y); if (m < w && a.x !== b.x) { w = m; mid = Math.round((a.x + b.x) / 2); } } } else mid = Math.round(mean(p1.concat(p2).map(p => p.x).concat(p1.length + p2.length ? [] : [0])));
+    const mt = !it.chain && it.devs[0].miller;
+    if (mt) mid = geo.get(mt).x + (geo.get(mt).flip ? 1 : -1) * 7; // a gate-drain capacitor sits on the gate side of its transistor
+    const cx = chainX(it), cm = Math.round((cx[0] + cx[cx.length - 1]) / 2), top = Math.min(...placed.map(r => r[1]), 0), end = Math.max(...placed.map(r => r[3]), 0);
+    const boxes = (x, y) => it.devs.map((d, i) => extent(d, { x: x + cx[i] - cm, y: it.chain ? y : y + Math.round((i - (it.devs.length - 1) / 2) * 6), down: false }));
+    for (let y = top - 6; y <= end + 4; y++) for (let dx = -8; dx <= 8; dx++) {
+      if (boxes(mid + dx, y).some(q => placed.some(p => q[0] <= p[2] + 2 && p[0] <= q[2] + 2 && q[1] <= p[3] + 1 && p[1] <= q[3] + 1))) continue;
+      const c = (off(n1, y) ?? 0) + (off(n2, y) ?? 0) + Math.abs(dx) * 0.7;
+      if (!best || c < best.c - 1e-9) best = { x: mid + dx, y, c };
+    }
+    best ||= { x: mid, y: top - 8 };
+    it.devs.forEach((d, i) => geo.set(d, { x: best.x + cx[i] - cm, y: it.chain ? best.y : best.y + Math.round((i - (it.devs.length - 1) / 2) * 6) }));
+    placed.push(...boxes(best.x, best.y));
+  }
+  // Flat parts point their first terminal at whichever side it connects to.
+  const xs = {};
+  for (const [d, g] of geo) { const s = d.flat ? null : shape(d, g).pins; for (const p in d.pins) (xs[d.pins[p]] ||= []).push([d, s && s[p] ? s[p].x : g.x]); }
+  for (const [d, g] of geo) if (d.flat && !g.hang) {
+    const m = n => { const v = (xs[n] || []).filter(q => q[0] !== d).map(q => q[1]); return v.length && !rail(n) ? mean(v) : nets[n].dir === 'out' ? 1e4 : nets[n].dir === 'in' ? -1e4 : g.x; };
+    const [a, b] = isTran(d) ? [d.pins[drn(d)], d.pins[src(d)]] : [d.pins[d.path[0]], d.pins[d.path[1]]];
+    const it = items.find(i => i.devs?.includes(d) && i.chain), ov = items.find(i => i.over?.some(q => q.d === d));
+    if (it) { // chain members face their neighbour
+      const k = it.devs.indexOf(d), q = it.devs[k + 1] || it.devs[k - 1], right = geo.get(q).x > g.x;
+      const shared = Object.values(q.pins).includes(b) ? b : a;
+      g.flip = (shared === b) !== right;
+    } else if (ov) { const bl = ov.over.find(q => q.d === d).b; g.flip = bl.side.r.some(p => bl.pins[p] === a); }
+    else g.flip = prm.flip.has(d.id) ? prm.flip.get(d.id) : m(a) > m(b);
+  }
+  return { A, geo, P, K, plan };
+}
+
+// How far the drawing departs from left-to-right signal flow.
+function backward({ A, geo }) {
+  const { nets, rail } = A; let cost = 0;
+  for (const n of Object.values(nets)) if (!n.rail) {
+    const pts = n.pins.filter(q => q.p !== 'b').map(q => ({ ...q, x: geo.get(q.d).x })), turned = d => d.kind === 'x' && geo.get(d).flip;
+    for (const q of pts) if (q.d.kind === 'x' && !turned(q.d) && q.d.side.r.includes(q.p)) // a block pushes the signal on to its right
+      for (const k of pts) if (k.d !== q.d && k.x < q.x && !turned(k.d) && (isTran(k.d) ? k.p === ctl(k.d) : k.d.kind === 'x' && k.d.side.l.includes(k.p))) cost += 25 + 0.5 * (q.x - k.x);
+    // A signal source stands left of everything it feeds.
+    const v = pts.find(q => q.d.kind === 'v' && !q.d.flat && Object.values(q.d.pins).some(rail));
+    if (v) for (const q of pts) if (q.d !== v.d && q.x < v.x) cost += 25 + 0.5 * (v.x - q.x);
+    // An input pair stands left of the branches its current folds into.
+    for (const q of pts) if (isTran(q.d) && q.d.dp !== undefined && !q.d.flat && q.p === drn(q.d))
+      for (const k of pts) if (k.d !== q.d && isTran(k.d) && !k.d.flat && k.d.dp === undefined && k.p === src(k.d) && k.x < q.x) cost += 14 + 0.4 * (q.x - k.x);
+    // A load to ground hangs on the far side of whatever drives it.
+    const out = pts.filter(q => isTran(q.d) && !q.d.flat && q.p === drn(q.d)).map(q => q.x);
+    if (out.length && pts.some(q => q.d.kind === 'x' && q.d.side.l.includes(q.p))) for (const q of pts) if ('rci'.includes(q.d.kind) && !q.d.flat && Object.values(q.d.pins).some(rail) && q.x < Math.max(...out)) cost += 12 + 0.5 * (Math.max(...out) - q.x);
+  }
+  return cost;
+}
+
+// Fast estimate used while searching for a left-to-right order.
+function estimate(pl) {
+  const { A, geo } = pl, { nets, rail } = A;
+  let cost = 0, xmin = 1e9, xmax = -1e9;
+  const pos = new Map();
+  for (const [d, g] of geo) { const s = shape(d, g).pins; pos.set(d, s); for (const p in s) { xmin = Math.min(xmin, s[p].x); xmax = Math.max(xmax, s[p].x); } }
+  for (const n of Object.values(nets)) {
+    if (n.rail) { for (const { d } of n.pins) if (d.kind === 'v' && Object.values(d.pins).every(rail)) cost += 0.8 * (xmax - geo.get(d).x); continue; } // supplies stand apart at the right end
+    const pts = n.pins.map(q => ({ ...q, ...pos.get(q.d)[q.p] })).filter(q => q.x !== undefined);
+    if (!pts.length) continue;
+    const X = pts.map(q => q.x), Y = pts.map(q => q.y), x0 = Math.min(...X), x1 = Math.max(...X);
+    cost += Math.min(x1 - x0 + 0.6 * (Math.max(...Y) - Math.min(...Y)), 70);
+    const drv = [], snk = [];
+    for (const q of pts) {
+      if (isTran(q.d) ? q.p === ctl(q.d) : q.d.kind === 'x' && q.d.side.l.includes(q.p)) snk.push(q.x);
+      else if (isTran(q.d) ? q.p === drn(q.d) : q.d.kind === 'x' ? q.d.side.r.includes(q.p) : q.d.kind === 'v') drv.push(q.x);
+    }
+    if (drv.length) for (const s of snk) { const m = Math.min(...drv); if (s < m) cost += 3 + 0.5 * (m - s); }
+    if (n.dir === 'in') cost += 0.3 * (x0 - xmin);
+    if (n.dir === 'out') { const o = pts.filter(q => !snk.includes(q.x) || drv.includes(q.x)).map(q => q.x); cost += 1.3 * (xmax - (o.length ? Math.max(...o) : x1)); }
+    for (const q of pts) if (q.d.kind === 'v' && !Object.values(q.d.pins).every(rail)) cost += 0.6 * (q.x - xmin);
+    if (!A.cell.ports.length && /out/.test(n.key)) cost += 0.6 * (xmax - x1);
+  }
+  const at = it => { const v = it.leaves.map(l => geo.get(l.devs[0]).x); return v.reduce((a, b) => a + b, 0) / v.length; };
+  const qd = pl.plan.items.find(i => i.quad), fo = pl.plan.items.find(i => i.fold);
+  if (qd && fo && at(qd) > at(fo)) cost += 150; // input stage first, then the branches it folds into
+  return cost + backward(pl) + 0.15 * (xmax - xmin);
+}
+
+// Orthogonal maze router on the unit grid. Different nets may only cross at right angles.
+
+
+
+const OPP = [2, 3, 0, 1], BIT = [1, 2, 4, 8];
+
+class Heap {
+  constructor() { this.k = []; this.v = []; }
+  push(k, v) {
+    const K = this.k, V = this.v; let i = K.length; K.push(k); V.push(v);
+    while (i) { const p = (i - 1) >> 1; if (K[p] < k || (K[p] === k && V[p] <= v)) break; K[i] = K[p]; V[i] = V[p]; i = p; }
+    K[i] = k; V[i] = v;
+  }
+  pop() {
+    const K = this.k, V = this.v, rk = K[0], rv = V[0], k = K.pop(), v = V.pop(), n = K.length;
+    if (n) {
+      let i = 0;
+      for (;;) {
+        let c = 2 * i + 1;
+        if (c >= n) break;
+        if (c + 1 < n && (K[c + 1] < K[c] || (K[c + 1] === K[c] && V[c + 1] < V[c]))) c++;
+        if (K[c] > k || (K[c] === k && V[c] >= v)) break;
+        K[i] = K[c]; V[i] = V[c]; i = c;
+      }
+      K[i] = k; V[i] = v;
+    }
+    this.topK = rk; return rv;
+  }
+  get size() { return this.k.length; }
+}
+
+function route(pl, opt = {}) {
+  const { A, geo } = pl, { nets } = A, passes = opt.passes ?? 2, CUT = opt.cut ?? (A.devs.length <= 16 ? 130 : 80);
+  const shapes = new Map();
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const [d, g] of geo) {
+    const s = shape(d, g); shapes.set(d, s);
+    const upd = (a, b, c, e) => { x0 = Math.min(x0, a); y0 = Math.min(y0, b); x1 = Math.max(x1, c); y1 = Math.max(y1, e); };
+    upd(...s.body); for (const p of Object.values(s.pins)) upd(p.x, p.y, p.x, p.y); for (const t of s.texts) upd(...textBox(t).map(Math.round));
+  }
+  x0 = Math.floor(x0); y0 = Math.floor(y0); x1 = Math.ceil(x1); y1 = Math.ceil(y1); // the grid is whole units; bodies need not be
+  // Rails are drawn only when there are enough parts hanging on them to be worth it.
+  const cnt = k => (k === null ? 0 : nets[k].pins.filter(q => shapes.get(q.d).pins[q.p]).length);
+  const useTop = cnt(A.power) > 1 && A.vert.length > 0, useBot = cnt(A.ground) > 1 && A.vert.length > 0;
+  const M = 16;
+  // Nets kept from an edited drawing are laid down as they are; the sheet grows around them.
+  const fixed = opt.fixed || {}, kept = Object.entries(fixed);
+  let w0 = 1e9, w1 = -1e9; // rows taken by kept wires, symbols and names
+  const own = k => (k === A.power && useTop ? 't' : k === A.ground && useBot ? 'b' : '');
+  for (const [k, f] of kept) {
+    for (const w of f.wires) { // the uprights of a rail's own net reach the rail, everything else stays inside
+      const h = w.y1 === w.y2; x0 = Math.min(x0, w.x1, w.x2); x1 = Math.max(x1, w.x1, w.x2);
+      if (h || own(k) !== 't') w0 = Math.min(w0, w.y1, w.y2); if (h || own(k) !== 'b') w1 = Math.max(w1, w.y1, w.y2);
+    }
+    for (const m of f.marks) { x0 = Math.min(x0, m.x); x1 = Math.max(x1, m.x); if (m.type !== 'rail') { w0 = Math.min(w0, m.y, Math.ceil(m.box[1])); w1 = Math.max(w1, m.y, Math.floor(m.box[3])); } }
+    if (f.want) { x0 = Math.min(x0, f.want.x); x1 = Math.max(x1, f.want.x); if (!useTop) w0 = Math.min(w0, f.want.y); if (!useBot) w1 = Math.max(w1, f.want.y); }
+  }
+  const setT = opt.rail?.t || {}, setB = opt.rail?.b || {}; // rails placed by hand: never closer than the circuit allows
+  const railT = setT.y !== undefined ? Math.min(setT.y, y0 - 1, w0 - 1) : Math.min(y0 - 3, w0 - 1);
+  const railB = setB.y !== undefined ? Math.max(setB.y, y1 + 1, w1 + 1) : Math.max(w1 + 1, y1 + (useBot && Object.values(nets).some(n => n.rail === 'g' && n.key !== A.ground && n.pins.some(q => shapes.get(q.d).pins[q.p])) ? 6 : 3)); // a second, named ground needs room above the main rail
+  const top = useTop ? railT : Math.min(y0 - 9, w0 - 4), bot = useBot ? railB : Math.max(y1 + 9, w1 + 4);
+  const ox = x0 - M, oy = top, W = x1 - x0 + 2 * M + 1, Hh = bot - top + 1, NN = W * Hh;
+  const id = (x, y) => (y - oy) * W + (x - ox), X = n => (n % W) + ox, Y = n => ((n / W) | 0) + oy;
+  const inside = (x, y) => x >= ox && x < ox + W && y >= oy && y < oy + Hh;
+
+  const block = new Uint8Array(NN), txt = new Uint8Array(NN), pinNet = new Int16Array(NN).fill(-1), near = new Uint8Array(NN);
+  const occ1 = new Int16Array(NN).fill(-1), m1 = new Uint8Array(NN), occ2 = new Int16Array(NN).fill(-1), m2 = new Uint8Array(NN);
+  const keys = Object.keys(nets), nid = Object.fromEntries(keys.map((k, i) => [k, i]));
+  const box = (arr, b, v) => { for (let y = Math.ceil(b[1]); y <= Math.floor(b[3]); y++) for (let x = Math.ceil(b[0]); x <= Math.floor(b[2]); x++) if (inside(x, y)) arr[id(x, y)] += v; };
+  for (const [d, s] of shapes) {
+    box(block, s.body, 1);
+    for (const t of s.texts) { const b = textBox(t); box(txt, [b[0], b[1] - 0.2, b[2], b[3] + 0.2], 1); }
+    for (const p in s.pins) { const q = s.pins[p]; pinNet[id(q.x, q.y)] = nid[d.pins[p]]; }
+    if (s.thru) pinNet[id(s.thru.x, s.thru.y)] = nid[d.pins[ctl(d)]];
+  }
+  const N = keys.map((k, i) => ({ i, k, net: nets[k], rail: nets[k].rail, dir: nets[k].dir, mask: new Map(), marks: [], cross: 0,
+    level: pairInput(nets[k]), fold: nets[k].pins.some(q => q.d.level && q.p !== ctl(q.d)),
+    pins: nets[k].pins.flatMap(q => {
+      const sh = shapes.get(q.d), s = sh.pins[q.p]; if (!s) return [];
+      const a = { ...q, ...s, n: id(s.x, s.y) }, t = q.p === ctl(q.d) && isTran(q.d) && sh.thru;
+      if (!t) return [a];
+      const b = { ...q, ...t, n: id(t.x, t.y) }; a.twin = b; b.twin = a; return [a, b]; // two ends of one drawn line
+    }) }));
+
+  // Feedback into a block input returns underneath the signal path.
+  for (const net of N) {
+    const into = net.pins.filter(p => p.d.kind === 'x' && p.d.side.l.includes(p.p) && !p.d.dirs), src = net.pins.filter(p => (isTran(p.d) ? p.p !== ctl(p.d) && p.p !== 'b' : p.d.kind === 'x' && p.d.side.r.includes(p.p)));
+    if (into.length && src.length && src.every(p => p.x > into[0].x)) net.under = Math.max(...into.map(p => p.y));
+  }
+
+  // --- occupancy bookkeeping
+  const setMask = (net, n, m) => {
+    net.mask.set(n, m);
+    if (occ1[n] === net.i) m1[n] = m; else if (occ2[n] === net.i) m2[n] = m;
+    else if (occ1[n] < 0) { occ1[n] = net.i; m1[n] = m; } else { occ2[n] = net.i; m2[n] = m; }
+  };
+  const addEdge = (net, n, d) => { const b = n + DIRV[d][0] + DIRV[d][1] * W; setMask(net, n, (net.mask.get(n) || 0) | BIT[d]); setMask(net, b, (net.mask.get(b) || 0) | BIT[OPP[d]]); };
+  const clear = net => {
+    for (const n of net.mask.keys()) { if (occ1[n] === net.i) { occ1[n] = -1; m1[n] = 0; } if (occ2[n] === net.i) { occ2[n] = -1; m2[n] = 0; } }
+    net.mask.clear();
+    net.marks.forEach(k => box(txt, k.box, -1)); net.marks = [];
+  };
+  const other = (n, i) => (occ1[n] >= 0 && occ1[n] !== i) || (occ2[n] >= 0 && occ2[n] !== i);
+  const passable = (n, i, d) => { // may net i go straight through n in direction d?
+    const need = d & 1 ? 5 : 10; // moving vertically needs the other wire to be exactly L+R
+    if (occ1[n] >= 0 && occ1[n] !== i) { if (m1[n] !== need) return false; if (occ2[n] >= 0 && occ2[n] !== i) return false; return true; }
+    if (occ2[n] >= 0 && occ2[n] !== i) return m2[n] === need;
+    return true;
+  };
+  const parallel = (n, i, d) => { // another net running alongside at distance 1
+    const [a, b] = d & 1 ? [n - 1, n + 1] : [n - W, n + W], bits = d & 1 ? 10 : 5;
+    const t = q => q >= 0 && q < NN && ((occ1[q] >= 0 && occ1[q] !== i && m1[q] & bits) || (occ2[q] >= 0 && occ2[q] !== i && m2[q] & bits));
+    return (t(a) ? 1 : 0) + (t(b) ? 1 : 0);
+  };
+  const onRail = y => (useTop && y === railT) || (useBot && y === railB);
+  const boxFree = (b, i, self) => {
+    for (let y = Math.ceil(b[1]); y <= Math.floor(b[3]); y++) for (let x = Math.ceil(b[0]); x <= Math.floor(b[2]); x++) {
+      if (!inside(x, y) || onRail(y)) return false;
+      const n = id(x, y);
+      if (n === self) continue;
+      if (block[n] || txt[n] || pinNet[n] >= 0 || occ1[n] >= 0 || occ2[n] >= 0) return false;
+    }
+    return true;
+  };
+
+  // --- search
+  const S = NN * 4, dist = new Float64Array(S), from = new Int32Array(S), stamp = new Int32Array(S);
+  let tick = 0, work = 0;
+  const FIN = 1 << 26;
+  // starts: [{n, o}] ; goalNodes: Set|null ; finish(n, d) -> [extraCost, tag] | null
+  function search(net, starts, goalNodes, finish, limit) {
+    tick++;
+    const h = new Heap(), i = net.i, fin = [];
+    // Distance still to go (to the box around the goals) steers the search; it never overestimates.
+    let g0 = 1e9, g1 = -1e9, g2 = 1e9, g3 = -1e9;
+    if (goalNodes && !finish) for (const n of goalNodes) { const x = X(n), y = Y(n); g0 = Math.min(g0, x); g1 = Math.max(g1, x); g2 = Math.min(g2, y); g3 = Math.max(g3, y); }
+    const togo = goalNodes && !finish ? n => { const x = X(n), y = Y(n); return Math.max(0, g0 - x, x - g1) + Math.max(0, g2 - y, y - g3); } : () => 0;
+    const relax = (n, d, c, f) => { const s = n * 4 + d; if (stamp[s] === tick && dist[s] <= c + 1e-6) return; stamp[s] = tick; dist[s] = c; from[s] = f; h.push(c + togo(n), s); };
+    for (const { n, o, tree } of starts) {
+      if (finish && o !== undefined) { const e = finish(n, o); if (e) { fin.push({ n, d: o, tag: e[1], s: -1 }); h.push(e[0] + 0.5, FIN + fin.length - 1); } }
+      const own = net.mask.get(n) || 0;
+      if (other(n, i)) continue;
+      const wires = (own & 1) + ((own >> 1) & 1) + ((own >> 2) & 1) + ((own >> 3) & 1);
+      for (let d = 0; d < 4; d++) {
+        if (own & BIT[d]) continue;
+        const c = tree ? (wires >= 3 ? 7 : wires === 2 ? 1.6 : 0.8) : o === undefined || o === d ? 0 : 1.2;
+        step(n, d, c, -1);
+      }
+    }
+    function step(n, d, c, f) {
+      const x = X(n) + DIRV[d][0], y = Y(n) + DIRV[d][1];
+      if (!inside(x, y) || (onRail(y) && !(d & 1 && net.k === (y === railT ? A.power : A.ground)))) return;
+      const m = n + DIRV[d][0] + DIRV[d][1] * W;
+      const p = pinNet[m];
+      if (p >= 0 && p !== i) return;
+      if (block[m] && p !== i) return;
+      if (p === i && !(goalNodes && goalNodes.has(m))) { if (!net.mask.has(m) && !(net.rail)) return; }
+      // leaving a node backwards into a body is prevented by block[]
+      if (!passable(m, i, d)) return;
+      const cross = other(m, i);
+      if (net.mask.has(m) && !(goalNodes && goalNodes.has(m))) return;
+      relax(m, d, c + 1 + (cross ? 5 : 0) + (txt[m] ? 9 : 0) + parallel(m, i, d) * 0.7 + (net.under !== undefined && y < net.under ? 0.7 : 0), f);
+    }
+    while (h.size) {
+      const s = h.pop(), k = h.topK; work++;
+      if (k > limit) return null;
+      if (s >= FIN) { const q = fin[s - FIN]; return { cost: k, end: q.n, tag: q.tag, path: q.s < 0 ? [] : trace(q.s), d: q.d }; }
+      const n = s >> 2, d = s & 3, c = dist[s];
+      if (k > c + togo(n) + 1e-4) continue;
+      if (goalNodes && goalNodes.has(n) && !other(n, i)) return { cost: c, end: n, path: trace(s), d };
+      const busy = other(n, i);
+      if (finish && !busy) { const e = finish(n, d); if (e) { fin.push({ n, d, tag: e[1], s }); h.push(c + e[0], FIN + fin.length - 1); } }
+      for (let e = 0; e < 4; e++) {
+        if (e === OPP[d] || (busy && e !== d)) continue;
+        step(n, e, c + (e === d ? 0 : 2.2), s);
+      }
+    }
+    return null;
+  }
+  function trace(s) { // list of [node, dir] edges
+    const out = [];
+    while (s >= 0) { const n = s >> 2, d = s & 3; out.push([n - DIRV[d][0] - DIRV[d][1] * W, d]); s = from[s]; }
+    return out.reverse();
+  }
+
+  // --- marks: net labels, ports, supply symbols
+  const labelBox = (n, d, w) => { const x = X(n), y = Y(n); return d === 0 ? [x, y - 0.6, x + w + 1, y + 0.6] : d === 2 ? [x - w - 1, y - 0.6, x, y + 0.6] : d === 3 ? [x - w / 2 - 0.4, y - 2, x + w / 2 + 0.4, y] : [x - w / 2 - 0.4, y, x + w / 2 + 0.4, y + 2]; };
+  const finishLabel = net => {
+    const w = textW(net.net.name) + 0.4, dc = net.level ? [0, 30, 0, 30] : net.dir === 'out' ? [0, 10, 10, 10] : net.dir === 'in' ? [2, 9, 0, 9] : [0.5, 7, 0, 7];
+    const xs = net.pins.map(p => p.x), far = net.dir === 'out' ? n => 0.4 * (Math.max(...xs) - X(n)) : net.dir === 'in' ? n => 0.4 * (X(n) - Math.min(...xs)) : () => 0; // outputs leave at the right end, inputs enter at the left
+    return (n, d) => { const b = labelBox(n, d, w); return boxFree(b, net.i, n) && !occAt(n, net.i) ? [dc[d] + Math.max(0, far(n)), { type: 'label', d, box: b }] : null; };
+  };
+  const occAt = (n, i) => other(n, i);
+  const finishRail = net => {
+    const up = net.rail === 'p', main = net.k === (up ? A.power : A.ground), line = main && (up ? useTop : useBot) ? (up ? railT : railB) : null, D = up ? 3 : 1;
+    const w = up || !main ? textW(net.net.name) : 0;
+    return (n, d) => {
+      if (d !== D) return null;
+      if (Y(n) === line) return [0, { type: 'rail', d }];
+      const x = X(n), y = Y(n), hw = Math.max(1, w / 2);
+      const b = up ? [x - hw, y - 2, x + hw, y] : [x - hw, y, x + hw, y + (w ? 3 : 1.4)];
+      return boxFree(b, net.i, n) ? [line !== null ? 9 : 1, { type: 'supply', d, box: b, named: !!w }] : null;
+    };
+  };
+  const commit = (net, r) => {
+    for (const [n, d] of r.path) addEdge(net, n, d);
+    if (r.tag) { const k = { ...r.tag, x: X(r.end), y: Y(r.end), n: r.end, box: r.tag.box || [0, 0, -1, -1] }; net.marks.push(k); box(txt, k.box, 1); if (!net.mask.has(r.end)) setMask(net, r.end, 0); }
+  };
+  let failed = 0;
+  // Kept wires and symbols go down as they were; uprights grow or shrink with their rail.
+  function lay(net, f) {
+    const up = net.rail === 'p', line = up ? railT : railB, moved = f.marks.some(m => m.type === 'rail' && m.y !== line);
+    let { wires, marks } = f;
+    if (moved) {
+      wires = wires.map(w => w.y1 === w.y2 ? w : { x1: w.x1, x2: w.x1, y1: up ? Math.max(line, Math.min(w.y1, w.y2)) : Math.min(w.y1, w.y2), y2: up ? Math.max(w.y1, w.y2) : Math.min(line, Math.max(w.y1, w.y2)) }).filter(w => w.y1 < w.y2 || w.y1 === w.y2 && w.x1 !== w.x2);
+      for (const m of marks) if (m.type === 'rail' && (up ? m.y > line : m.y < line)) wires.push({ x1: m.x, x2: m.x, y1: m.y, y2: line });
+      marks = marks.map(m => (m.type === 'rail' ? { ...m, y: line } : m));
+    }
+    for (const w of wires) { const d = w.y1 === w.y2 ? 0 : 1, L = Math.abs(w.x2 - w.x1) + Math.abs(w.y2 - w.y1), n = id(Math.min(w.x1, w.x2), Math.min(w.y1, w.y2)); for (let i = 0; i < L; i++) addEdge(net, n + i * (d ? W : 1), d); }
+    for (const m of marks) { const k = { type: m.type, d: m.d, box: m.box, named: m.named, x: m.x, y: m.y, n: id(m.x, m.y) }; net.marks.push(k); box(txt, k.box, 1); if (!net.mask.has(k.n)) setMask(net, k.n, 0); }
+  }
+  // Put one supply symbol or name at the place asked for, or the nearest one that is free, and wire it to its part.
+  function putMark(net, { type, d: was, x, y, from }) {
+    const tree = new Set([id(...from)]), pinAt = new Map(net.pins.map(p => [p.n, p]));
+    for (const n of tree) for (let d = 0; d < 4; d++) if ((net.mask.get(n) || 0) & BIT[d]) tree.add(n + DIRV[d][0] + DIRV[d][1] * W);
+    const up = net.rail === 'p', line = own(net.k) ? (up ? railT : railB) : null, w = textW(net.net.name), named = type === 'supply' && (up || line === null && net.k !== A.ground);
+    const ty = type === 'label' ? Math.max(useTop ? railT + 1 : oy, Math.min(useBot ? railB - 1 : oy + Hh - 1, y)) : y;
+    const f = (n, d) => {
+      const X0 = X(n), Y0 = Y(n);
+      if (type === 'supply') {
+        if (d !== (up ? 3 : 1)) return null;
+        if (Y0 === line) return [30 * Math.hypot(X0 - x, Math.max(0, (up ? y - line : line - y) - 0.5)), { type: 'rail', d }]; // dropped on its own rail: joins it
+        const hw = Math.max(1, named ? w / 2 : 0), b = up ? [X0 - hw, Y0 - 2, X0 + hw, Y0] : [X0 - hw, Y0, X0 + hw, Y0 + (named ? 3 : 1.4)];
+        return boxFree(b, net.i, n) ? [30 * Math.hypot(X0 - x, Y0 - ty), { type, d, box: b, named }] : null;
+      }
+      const b = labelBox(n, d, w + 0.4);
+      return boxFree(b, net.i, n) && !other(n, net.i) ? [30 * Math.hypot(X0 - x, Y0 - ty) + (d === was ? 0 : 4), { type, d, box: b }] : null;
+    };
+    const r = search(net, [...tree].map(n => { const p = pinAt.get(n); return p && !net.mask.get(n) ? { n, o: p.o } : { n, tree: 1 }; }), null, f, 3000);
+    if (r) commit(net, r); else net.fail = 1;
+  }
+  function routeNet(net) {
+    clear(net); net.fail = 0;
+    const pins = net.pins;
+    if (!pins.length) return;
+    for (const p of pins) if (!net.mask.has(p.n)) setMask(net, p.n, 0);
+    if (net.rail) {
+      const done = new Set();
+      if (net.keep) { lay(net, net.keep); net.marks.forEach(m => done.add(m.n)); for (const [n, m] of net.mask) if (m) done.add(n); }
+      const f = finishRail(net), ord = pins.slice().sort((a, b) => (net.rail === 'p' ? a.y - b.y : b.y - a.y) || a.x - b.x);
+      const tree = new Set([...done].filter(n => net.mask.get(n) && !net.marks.some(m => m.n === n)));
+      for (const p of ord) {
+        if (tree.has(p.n) || done.has(p.n)) continue;
+        // let the search end on wire already tied to the rail
+        const goals = new Set([...tree].filter(n => !other(n, net.i)));
+        const r = search(net, [{ n: p.n, o: p.o }], goals.size ? goals : null, f, 400);
+        if (!r) { net.fail++; failed++; continue; }
+        commit(net, r); tree.add(p.n);
+        let n = p.n; for (const [a, d] of r.path) { tree.add(a); n = a + DIRV[d][0] + DIRV[d][1] * W; tree.add(n); }
+        if (r.tag?.type === 'supply' ) tree.delete(r.end);
+      }
+      return;
+    }
+    const gates = pins.every(p => (isTran(p.d) && (p.p === ctl(p.d) || p.p === 'b')) || (p.d.kind === 'x' && p.d.side.l.includes(p.p)));
+    const cut = net.fold ? CUT * 2.2 : pins.length <= 3 && !net.dir ? CUT * 1.4 : gates && net.dir === 'in' ? CUT * 0.45 : CUT;
+    const left = new Map(); pins.forEach(p => { if (!left.has(p.n)) left.set(p.n, p); });
+    const clusters = [];
+    while (left.size) {
+      const p0 = left.values().next().value; left.delete(p0.n);
+      const tree = new Map([[p0.n, p0]]);
+      const twin = p => { if (p?.twin && left.has(p.twin.n)) { left.delete(p.twin.n); tree.set(p.twin.n, p.twin); } };
+      twin(p0);
+      while (left.size) {
+        const starts = [...tree].map(([n, p]) => (p && !(net.mask.get(n)) ? { n, o: p.o } : { n, tree: 1 }));
+        // Same-height pins with a clear straight line come first: symmetric tails, mirror gates.
+        let r = null;
+        const level = new Map();
+        for (const [n, p] of tree) if (p) for (const q of left.values()) if ((q.y === p.y || q.x === p.x) && q.n !== n) { const w = Math.abs(q.x - p.x) + Math.abs(q.y - p.y); if (!level.has(q.n) || level.get(q.n) > w) level.set(q.n, w); }
+        if (level.size) r = search(net, starts, new Set(level.keys()), null, Math.min(cut, Math.min(...level.values()) + 3.4));
+        r ||= search(net, starts, new Set(left.keys()), null, cut);
+        if (!r) break;
+        commit(net, r);
+        for (const [a, d] of r.path) { const b = a + DIRV[d][0] + DIRV[d][1] * W; for (const q of [a, b]) if (!tree.has(q)) tree.set(q, left.get(q) || null); }
+        const got = left.get(r.end); left.delete(r.end); twin(got);
+      }
+      clusters.push(tree);
+    }
+    net.clusters = clusters.length;
+    if (clusters.length > 1 || net.dir || pins.length === 1) {
+      const f = finishLabel(net);
+      for (const tree of clusters) {
+        const starts = [...tree].map(([n, p]) => (p && !net.mask.get(n) ? { n, o: p.o } : { n, tree: 1 }));
+        const r = search(net, starts, null, f, 400);
+        if (!r) { net.fail++; failed++; continue; }
+        commit(net, r);
+      }
+    }
+  }
+
+  const span = n => { const a = n.pins.map(p => p.x), b = n.pins.map(p => p.y); return Math.max(...a) - Math.min(...a) + Math.max(...b) - Math.min(...b); };
+  const cls = n => (n.level ? -1 : n.pins.length === 2 && !n.rail && n.pins[0].x === n.pins[1].x ? 0 : n.rail ? 1 : n.pins.length === 1 ? 2 : 3);
+  const ordr = N.filter(n => n.pins.length).sort((a, b) => cls(a) - cls(b) || span(a) - span(b) || a.i - b.i);
+  const held = new Set();
+  for (const net of N) {
+    const f = Object.hasOwn(fixed, net.k) ? fixed[net.k] : null;
+    if (!f) continue;
+    if (f.partial) { net.keep = f; continue; } // only what is missing is wired again
+    held.add(net);
+    for (const p of net.pins) if (!net.mask.has(p.n)) setMask(net, p.n, 0);
+    lay(net, f);
+  }
+  const open = ordr.filter(n => !held.has(n));
+  open.forEach(routeNet);
+  for (const net of held) if (fixed[net.k].want) putMark(net, fixed[net.k].want);
+  for (let k = 0; k < passes; k++) for (const n of open) routeNet(n);
+  failed = N.reduce((a, n) => a + (n.fail || 0), 0);
+
+  // --- collect drawing
+  const wires = [], dots = [], marks = [];
+  let len = 0, bends = 0, cross = 0, labels = 0, overText = 0, joins4 = 0;
+  for (const net of N) {
+    const pinAt = new Map(net.pins.map(p => [p.n, p]));
+    for (const [n, m] of net.mask) {
+      const lead = pinAt.has(n) ? BIT[OPP[pinAt.get(n).o]] : 0;
+      const markLead = net.marks.some(k => k.n === n && k.type !== 'rail') ? 1 : 0;
+      const deg = (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1) + (lead ? 1 : 0);
+      if (deg + (markLead && deg > 1 ? 1 : 0) >= 3) dots.push({ x: X(n), y: Y(n), net: net.k });
+      if (deg >= 4) joins4++;
+      if (m && m !== 5 && m !== 10 && deg === 2 && !lead) bends++;
+      else if (lead && deg === 2 && (m | lead) !== 5 && (m | lead) !== 10) bends += 0.6;
+      if (m && txt[n] && !net.marks.some(k => k.n === n)) overText++;
+      if ((occ1[n] >= 0 && occ1[n] !== net.i && m1[n]) || (occ2[n] >= 0 && occ2[n] !== net.i && m2[n])) cross += 0.5;
+      for (const [d, back] of [[0, 4], [1, 8]]) { // straight runs start where nothing arrives from behind
+        if (!(m & BIT[d])) continue;
+        const stop = q => { const w = net.mask.get(q), l = pinAt.has(q); return l || !(w === 5 || w === 10); };
+        if (m & back && !stop(n)) continue;
+        let q = n, L = 0;
+        do { q += DIRV[d][0] + DIRV[d][1] * W; L++; } while (!stop(q));
+        wires.push({ x1: X(n), y1: Y(n), x2: X(q), y2: Y(q), net: net.k }); len += L;
+      }
+    }
+    for (const k of net.marks) { marks.push({ ...k, net: net.k, name: net.net.name, rail: net.rail, dir: net.dir }); if (k.type === 'label' && !net.dir) labels++; }
+    if (net.dir && !net.rail) labels += Math.max(0, (net.clusters || 1) - 1);
+  }
+  const rails = [];
+  for (const [k, y, on, set] of [[A.power, railT, useTop, setT], [A.ground, railB, useBot, setB]]) if (on) {
+    const xs = marks.filter(m => m.type === 'rail' && m.net === k).map(m => m.x);
+    if (xs.length) { rails.push({ net: k, name: nets[k].name, y, x1: Math.min(...xs, set.x1 ?? Math.min(...xs) - 2), x2: Math.max(...xs, set.x2 ?? Math.max(...xs) + 2), rail: nets[k].rail }); for (const x of new Set(xs)) dots.push({ x, y, net: k }); }
+  }
+  const supplies = marks.filter(m => m.type === 'supply').length;
+  const area = (x1 - x0) * (y1 - y0);
+  const score = failed * 500 + cross * 9 + bends * 2.2 + len * 0.22 + labels * 9 + overText * 60 + joins4 * 3 + supplies * (useTop || useBot ? 0.8 : 0) + area * 0.004 + (x1 - x0) * 0.1;
+  return { work, A, geo, shapes, wires, dots, marks, rails, railY: [useTop ? railT : null, useBot ? railB : null], score, stats: { failed, cross, bends, len, labels, overText }, failed };
+}
+
+// verify(): rebuild connectivity from drawn geometry only. render(): SVG output.
+
+
+
+function verify(sc) {
+  const { A, geo, wires, dots, marks, rails } = sc, parent = [];
+  const mk = () => parent.push(parent.length) - 1;
+  const find = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+  const join = (a, b) => { parent[find(a)] = find(b); };
+  const segs = wires.map(w => ({ ...w, id: mk() })).concat(rails.map(r => ({ x1: r.x1, y1: r.y, x2: r.x2, y2: r.y, id: mk(), name: r.name })));
+  const on = (s, x, y) => x >= Math.min(s.x1, s.x2) && x <= Math.max(s.x1, s.x2) && y >= Math.min(s.y1, s.y2) && y <= Math.max(s.y1, s.y2);
+  const end = (s, x, y) => (s.x1 === x && s.y1 === y) || (s.x2 === x && s.y2 === y);
+  const dot = new Set(dots.map(d => d.x + ',' + d.y));
+  for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
+    const a = segs[i], b = segs[j];
+    let hit = false;
+    for (const [s, t] of [[a, b], [b, a]]) for (const [x, y] of [[s.x1, s.y1], [s.x2, s.y2]]) if (on(t, x, y)) hit = true;
+    if (!hit) { // plain crossing joins only with a dot
+      const h = a.y1 === a.y2 ? a : b, v = h === a ? b : a;
+      if (h.y1 === h.y2 && v.x1 === v.x2 && on(h, v.x1, h.y1) && on(v, v.x1, h.y1) && dot.has(v.x1 + ',' + h.y1)) hit = true;
+    }
+    if (hit) join(a.id, b.id);
+  }
+  const names = {}, tie = (id, name) => { const k = name.toLowerCase(); names[k] === undefined ? (names[k] = id) : join(names[k], id); };
+  segs.forEach(s => s.name && tie(s.id, s.name));
+  const pts = {};
+  const at = (x, y) => { const k = x + ',' + y; if (pts[k] === undefined) { pts[k] = mk(); for (const s of segs) if (on(s, x, y)) join(pts[k], s.id); } return pts[k]; };
+  for (const m of marks) if (m.type !== 'rail') tie(at(m.x, m.y), m.name);
+  const problems = [], bodies = [];
+  const pinNode = [];
+  for (const d of A.devs) {
+    const g = geo.get(d);
+    if (!g) { problems.push(`${d.name} 沒有畫出來`); continue; }
+    const s = shape(d, g);
+    bodies.push([d, s.body]);
+    for (const p in d.pins) {
+      let id;
+      if (s.pins[p]) { id = at(s.pins[p].x, s.pins[p].y); if (s.thru && p === ctl(d)) join(at(s.thru.x, s.thru.y), id); }
+      else if (d.bulk === 'tie') id = at(s.pins.s.x, s.pins.s.y);
+      else if (d.bulk === 'hidden') { id = mk(); tie(id, A.nets[A.hiddenBulk[isP(d) ? 'p' : 'n']].name); }
+      else { problems.push(`${d.name}.${p} 沒有畫出來`); continue; }
+      pinNode.push({ d, p, id, net: d.pins[p] });
+    }
+  }
+  const byNet = {}, byRoot = {};
+  for (const q of pinNode) {
+    const r = find(q.id), a = (byNet[q.net] ??= r), b = (byRoot[r] ??= q.net);
+    if (a !== r) problems.push(`${q.d.name}.${q.p} 應該接到 ${A.nets[q.net].name}，圖上斷開`);
+    if (b !== q.net) problems.push(`${A.nets[q.net].name} 和 ${A.nets[b].name} 在圖上短路（${q.d.name}.${q.p}）`);
+  }
+  for (const n in names) { // a label must name the net it sits on
+    const r = byRoot[find(names[n])];
+    if (r !== undefined && A.nets[r].name.toLowerCase() !== n) problems.push(`標籤 ${n} 放到了 ${A.nets[r].name} 上`);
+  }
+  const through = [];
+  for (const w of wires) for (const [d, b] of bodies) {
+    const x = [Math.min(w.x1, w.x2), Math.max(w.x1, w.x2)], y = [Math.min(w.y1, w.y2), Math.max(w.y1, w.y2)];
+    if (x[1] >= b[0] && x[0] <= b[2] && y[1] >= b[1] && y[0] <= b[3]) through.push(`${A.nets[w.net].name} 的線穿過 ${d.name}`);
+  }
+  return { ok: !problems.length && !through.length, problems: [...new Set(problems.concat(through))], devices: A.devs.length, nets: Object.keys(byNet).length };
+}
+
+const U = 10, esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const r1 = v => Math.round(v * 100) / 100;
+
+function symbol(d, g, s) {
+  const x = g.x * U, y = g.y * U, f = g.flip ? -1 : 1, out = [];
+  const L = (...p) => out.push(`<path d="M${p.map(([a, b]) => `${r1(x + a * U)} ${r1(y + b * U)}`).join('L')}"/>`);
+  const tri = (a, b, c) => out.push(`<path class="fill" d="M${[a, b, c].map(([p, q]) => `${r1(x + p * U)} ${r1(y + q * U)}`).join('L')}Z"/>`);
+  const arrow = (from, to, k = 0.75) => { // filled head with its tip at `to`
+    const dx = to[0] - from[0], dy = to[1] - from[1], n = Math.hypot(dx, dy), ux = dx / n, uy = dy / n, bx = to[0] - ux * k, by = to[1] - uy * k, w = k * 0.42;
+    tri(to, [bx - uy * w, by + ux * w], [bx + uy * w, by - ux * w]);
+  };
+  if (d.kind === 'x') {
+    const { hw, hh, shift } = s;
+    out.push(`<rect class="body" x="${x - hw * U}" y="${y - hh * U}" width="${2 * hw * U}" height="${2 * hh * U}" rx="3"/>`);
+    const txt = (a, b, t, an, c) => out.push(`<text class="${c}" x="${r1(x + a * U)}" y="${r1(y + b * U + 4)}" text-anchor="${an}">${esc(t)}</text>`);
+    for (const p of d.side.l) { const k = s.pins[p].y - g.y; L([(-hw - 1) * f, k], [-hw * f, k]); txt((-hw + 0.5) * f, k, p, f > 0 ? 'start' : 'end', 'pin'); }
+    for (const p of d.side.r) { const k = s.pins[p].y - g.y; L([hw * f, k], [(hw + 1) * f, k]); txt((hw - 0.5) * f, k, p, f > 0 ? 'end' : 'start', 'pin'); }
+    for (const p of d.side.t) { const k = s.pins[p].x - g.x; L([k, -hh - 1], [k, -hh]); }
+    for (const p of d.side.b) { const k = s.pins[p].x - g.x; L([k, hh], [k, hh + 1]); }
+    const off = d.value ? -1.5 : -0.75;
+    txt(shift, off, d.name, 'middle', 'name'); txt(shift, off + 1.5, d.model, 'middle', 'model'); if (d.value) txt(shift, off + 3, d.value, 'middle', 'val');
+    return out.join('');
+  }
+  if (isTran(d)) {
+    // Local frame: channel vertical at 0, gate at -3, first path terminal up. Flat parts are rotated.
+    const rot = d.flat, v = g.down ? -1 : 1;
+    const topIsSrc = rot ? false : d.path[0] === 's' || d.path[0] === 'e';
+    const q = rot ? ([a, b]) => [b * f, a * v] : ([a, b]) => [a * f, b];
+    const l = (...p) => L(...p.map(q)), ar = (a, b) => arrow(q(a), q(b));
+    const sy = topIsSrc ? -1 : 1;
+    if (isBjt(d)) {
+      l([-3, 0], [-1.3, 0]); out.push(`<path class="thick" d="M${[[-1.3, -1.5], [-1.3, 1.5]].map(q).map(([a, b]) => `${r1(x + a * U)} ${r1(y + b * U)}`).join('L')}"/>`);
+      l([-1.3, -0.6], [0, -2], [0, -3]); l([-1.3, 0.6], [0, 2], [0, 3]);
+      const a = [-1.3, 0.6 * sy], b = [0, 2 * sy];
+      isP(d) ? ar(b, [-1.0, 0.92 * sy]) : ar(a, [-0.15, 1.84 * sy]);
+    } else if (/jf$/.test(d.kind)) {
+      l([-1.2, -1.7], [-1.2, 1.7]); l([0, -3], [0, -1.2], [-1.2, -1.2]); l([0, 3], [0, 1.2], [-1.2, 1.2]); l([-3, 0], [-1.2, 0]);
+      isP(d) ? ar([-1.2, 0], [-2.3, 0]) : ar([-3, 0], [-1.3, 0]);
+    } else {
+      l([-3, 0], [-1.7, 0]); l([-1.7, -1.3], [-1.7, 1.3]);
+      out.push(`<path class="thick" d="M${[[-1.2, -1.7], [-1.2, 1.7]].map(q).map(([a, b]) => `${r1(x + a * U)} ${r1(y + b * U)}`).join('L')}"/>`);
+      l([-1.2, -1.2], [0, -1.2], [0, -3]); l([-1.2, 1.2], [0, 1.2], [0, 3]);
+      isP(d) ? ar([0, 1.2 * sy], [-1.12, 1.2 * sy]) : ar([-1.2, 1.2 * sy], [0, 1.2 * sy]);
+      if (d.bulk === 'pin') l([-1.2, 0], [2, 0]);
+      if (d.bulk === 'tie') { const k = d.thru ? 0.6 * sy : 0; l([-1.2, k], [0.9, k], [0.9, 2.2 * sy], [0, 2.2 * sy]); }
+    }
+    if (d.thru) l([-1.7, 0], [d.bulk === 'tie' ? 2 : 1, 0]);
+    return out.join('');
+  }
+  const q = d.flat ? ([a, b]) => [b * f, -a] : ([a, b]) => [a, b], l = (...p) => L(...p.map(q));
+  switch (d.kind) {
+    case 'r': { const p = [[0, -3], [0, -1.8]]; for (let i = 0; i < 6; i++) p.push([i % 2 ? -0.7 : 0.7, -1.5 + i * 0.6]); p.push([0, 1.8], [0, 3]); l(...p); break; }
+    case 'c': if (d.moscap) { // a MOS turned on its side with both channel ends joined
+      const s = d.path[0] === '1' ? 1 : -1, m = ([a, b]) => q([a, b * s]), k = (...p) => L(...p.map(m));
+      k([0, -3], [0, -0.7]); k([-1.3, -0.7], [1.3, -0.7]);
+      out.push(`<path class="thick" d="M${[[-1.7, -0.2], [1.7, -0.2]].map(m).map(([a, b]) => `${r1(x + a * U)} ${r1(y + b * U)}`).join('L')}"/>`);
+      k([-1.2, -0.2], [-1.2, 1.3], [1.2, 1.3], [1.2, -0.2]); k([0, 1.3], [0, 3]);
+      if (d.tiedBulk) k([0, -0.2], [0, 1.3]);
+      isP(d) ? arrow(m([-1.2, 0.9]), m([-1.2, -0.12])) : arrow(m([-1.2, -0.12]), m([-1.2, 1.0]));
+      break;
+    } l([0, -3], [0, -0.35]); l([-1.2, -0.35], [1.2, -0.35]); l([-1.2, 0.35], [1.2, 0.35]); l([0, 0.35], [0, 3]); break;
+    case 'l': {
+      l([0, -3], [0, -2]); l([0, 2], [0, 3]);
+      const P = ([a, b]) => { const [m, n] = q([a, b]); return `${r1(x + m * U)} ${r1(y + n * U)}`; };
+      let p = `M${P([0, -2])}`; const sw = d.flat && f < 0 ? 0 : 1;
+      for (let i = 0; i < 4; i++) p += `A${U * 0.5} ${U * 0.55} 0 0 ${sw} ${P([0, -1 + i])}`;
+      out.push(`<path d="${p}"/>`); break;
+    }
+    case 'd': {
+      const dn = d.path[0] === '1' ? 1 : -1;
+      l([0, -3], [0, 3]); tri(q([-0.95, -0.85 * dn]), q([0.95, -0.85 * dn]), q([0, 0.75 * dn])); l([-0.95, 0.8 * dn], [0.95, 0.8 * dn]); break;
+    }
+    default: {
+      l([0, -3], [0, -1.5]); l([0, 1.5], [0, 3]); out.push(`<circle class="body" cx="${x}" cy="${y}" r="${1.5 * U}"/>`);
+      const dn = d.path[0] === '1' ? 1 : -1;
+      if (d.kind === 'v') { l([-0.4, -0.75 * dn], [0.4, -0.75 * dn]); l([0, -0.75 * dn - 0.4], [0, -0.75 * dn + 0.4]); l([-0.4, 0.75 * dn], [0.4, 0.75 * dn]); if (d.flat) { out.splice(-3); L([-0.75 * dn * f - 0.4, 0], [-0.75 * dn * f + 0.4, 0]); L([-0.75 * dn * f, -0.4], [-0.75 * dn * f, 0.4]); L([0.75 * dn * f, -0.4], [0.75 * dn * f, 0.4]); } }
+      else { l([0, -0.95 * dn], [0, 0.95 * dn]); arrow(q([0, -0.95 * dn]), q([0, 1.0 * dn]), 0.9); }
+    }
+  }
+  return out.join('');
+}
+
+const STYLE = `
+.sch{font-family:"Helvetica Neue",Helvetica,Arial,"PingFang TC","Microsoft JhengHei",sans-serif}
+.sch path,.sch line,.sch circle,.sch rect{fill:none;stroke:#1d2733;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.sch .thick{stroke-width:2.6;stroke-linecap:butt}
+.sch .fill{fill:#1d2733;stroke-width:.6}
+.sch .body{fill:#fff}
+.sch .wire line{stroke:#1f6f5c;stroke-width:1.5}
+.sch .rail line{stroke:#1f6f5c;stroke-width:2.6}
+.sch .sup path,.sch .port circle{stroke:#1f6f5c}
+.sch circle.dot{fill:#1f6f5c;stroke:none}
+.sch .port circle{fill:#fff}
+.sch text{font-size:12px;fill:#1d2733}
+.sch .name{font-weight:600}.sch .val{fill:#66717d;font-size:11px}.sch .model{fill:#66717d;font-size:11px}.sch .pin{font-size:11px;fill:#66717d}
+.sch .net{fill:#165546;font-weight:600}.sch .nn{fill:#1f6f5c;font-size:10px;font-style:italic}
+.sch .note{fill:#66717d;font-size:11px}`;
+
+function render(sc, opt = {}) {
+  const { A, geo, shapes, wires, dots, marks, rails } = sc, o = [];
+  let b = [1e9, 1e9, -1e9, -1e9];
+  const grow = (a, c, e, h) => { b = [Math.min(b[0], a), Math.min(b[1], c), Math.max(b[2], e), Math.max(b[3], h)]; };
+  const nid = k => ` data-net="${esc(k)}"`;
+  for (const r of rails) {
+    const tw = textW(r.name) + 0.8;
+    o.push(`<g class="rail"${nid(r.net)} data-rail="${r.rail === 'p' ? 't' : 'b'}"><line x1="${r.x1 * U}" y1="${r.y * U}" x2="${r.x2 * U}" y2="${r.y * U}"/><text class="net" x="${(r.x1 - 0.7) * U}" y="${r.y * U + 4}" text-anchor="end">${esc(r.name)}</text></g>`);
+    grow(r.x1 - tw - 1, r.y - 1, r.x2, r.y + 1);
+  }
+  o.push('<g class="wire">');
+  for (const w of wires) { o.push(`<line${nid(w.net)}${w.run === undefined ? '' : ` data-run="${w.run}"`} x1="${w.x1 * U}" y1="${w.y1 * U}" x2="${w.x2 * U}" y2="${w.y2 * U}"/>`); grow(Math.min(w.x1, w.x2), Math.min(w.y1, w.y2), Math.max(w.x1, w.x2), Math.max(w.y1, w.y2)); }
+  o.push('</g>');
+  for (const d of dots) o.push(`<circle class="dot"${nid(d.net)} cx="${d.x * U}" cy="${d.y * U}" r="3.2"/>`);
+  for (const [d, g] of geo) {
+    const s = shapes.get(d);
+    o.push(`<g class="dev${d.sub ? ' sub' : ''}" data-dev="${esc(d.name)}"${d.sub ? ` data-sub="${esc(d.model.toLowerCase())}"` : ''}>${symbol(d, g, s)}`);
+    for (const t of s.texts) { o.push(`<text class="${t.cls}" x="${r1(t.x * U)}" y="${r1(t.y * U + 4)}" text-anchor="${t.a}">${esc(t.s)}</text>`); grow(...textBox(t)); }
+    o.push('</g>');
+    grow(...s.body); for (const p of Object.values(s.pins)) grow(p.x, p.y, p.x, p.y);
+  }
+  for (const [i, m] of marks.entries()) {
+    const x = m.x * U, y = m.y * U;
+    if (m.type === 'supply') {
+      o.push(`<g class="sup"${nid(m.net)} data-mark="${i}">`);
+      if (m.rail === 'p') o.push(`<path d="M${x - 9} ${y}H${x + 9}"/><text class="net" x="${x}" y="${y - 6}" text-anchor="middle">${esc(m.name)}</text>`);
+      else o.push(`<path d="M${x - 9} ${y}H${x + 9}M${x - 5.5} ${y + 4.5}H${x + 5.5}M${x - 2} ${y + 9}H${x + 2}"/>${m.named ? `<text class="net" x="${x}" y="${y + 22}" text-anchor="middle">${esc(m.name)}</text>` : ''}`);
+      o.push('</g>'); grow(...m.box);
+    } else if (m.type === 'label') {
+      const port = !!m.dir, g0 = port ? 9 : 5;
+      const [tx, ty, an] = m.d === 0 ? [x + g0, y + 4, 'start'] : m.d === 2 ? [x - g0, y + 4, 'end'] : m.d === 3 ? [x, y - g0, 'middle'] : [x, y + g0 + 9, 'middle'];
+      o.push(`<g class="port"${nid(m.net)} data-mark="${i}">${port ? `<circle cx="${x + [3, 0, -3, 0][m.d]}" cy="${y + [0, 3, 0, -3][m.d]}" r="3"/>` : ''}<text class="net" x="${tx}" y="${ty}" text-anchor="${an}">${esc(m.name)}</text></g>`);
+      grow(...m.box);
+    }
+  }
+  if (opt.netNames) {
+    const best = {}, marked = new Set(marks.map(m => m.net));
+    const boxes = [...shapes.values()].flatMap(s => [s.body, ...s.texts.map(textBox)]).concat(marks.map(m => m.box));
+    const clear = q => !boxes.some(p => q[0] < p[2] && p[0] < q[2] && q[1] < p[3] && p[1] < q[3]) &&
+      !wires.some(w => q[0] < Math.max(w.x1, w.x2) + 0.2 && Math.min(w.x1, w.x2) - 0.2 < q[2] && q[1] < Math.max(w.y1, w.y2) && Math.min(w.y1, w.y2) < q[3]);
+    const runs = {};
+    for (const w of wires) if (!marked.has(w.net)) (runs[w.net] ||= []).push({ x: Math.min(w.x1, w.x2), y: Math.min(w.y1, w.y2), h: w.y1 === w.y2, L: Math.abs(w.x2 - w.x1) + Math.abs(w.y2 - w.y1) });
+    // Each name takes the first free gap: above a horizontal run, below one, then beside a vertical run; longest runs first.
+    for (const k in runs) {
+      const tw = textW(A.nets[k].name) * 0.85, rs = runs[k].sort((p, q) => q.L - p.L);
+      const spot = {
+        up: (r, t) => r.h && t > tw / 2 && t < r.L - tw / 2 && [r.x + t, r.y, 'up', [r.x + t - tw / 2, r.y - 1.3, r.x + t + tw / 2, r.y - 0.2]],
+        dn: (r, t) => r.h && t > tw / 2 && t < r.L - tw / 2 && [r.x + t, r.y, 'dn', [r.x + t - tw / 2, r.y + 0.2, r.x + t + tw / 2, r.y + 1.4]],
+        rt: (r, t) => !r.h && t >= 0.7 && t <= r.L - 0.7 && [r.x, r.y + t, 'rt', [r.x + 0.25, r.y + t - 0.6, r.x + tw + 0.5, r.y + t + 0.6]],
+      };
+      search: for (const at of ['up', 'dn', 'rt']) for (const r of rs) for (let i = 0; i <= 2 * r.L; i++) {
+        const q = spot[at](r, r.L / 2 + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * 0.5);
+        if (q && clear(q[3])) { best[k] = q; break search; }
+      }
+      if (!best[k]) { const r = rs.find(r => r.h) || rs[0]; best[k] = r.h ? [r.x + r.L / 2, r.y, 'up', [0, 0, -1, -1]] : [r.x, r.y + r.L / 2, 'rt', [0, 0, -1, -1]]; }
+      boxes.push(best[k][3]);
+    }
+    for (const k in best) { const [x, y, at] = best[k]; o.push(`<text class="nn"${nid(k)} x="${r1(x * U + (at === 'rt' ? 4 : 0))}" y="${r1(y * U + { up: -4, dn: 12, rt: 3 }[at])}" text-anchor="${at === 'rt' ? 'start' : 'middle'}">${esc(A.nets[k].name)}</text>`); }
+  }
+  const h = A.hiddenBulk, note = [h.p && `PMOS 接 ${A.nets[h.p].name}`, h.n && `NMOS 接 ${A.nets[h.n].name}${A.ground && h.n !== A.ground ? `（和 ${A.nets[A.ground].name} 是不同節點）` : ''}`].filter(Boolean);
+  if (note.length) { const s = `未畫出的 Bulk：${note.join('，')}`; o.push(`<text class="note" x="${b[0] * U}" y="${(b[3] + 3) * U}">${esc(s)}</text>`); grow(b[0], b[3], b[0] + textW(s), b[3] + 3.4); }
+  if (b[0] > b[2]) b = [0, 0, 10, 10];
+  const v = [b[0] * U - 20, b[1] * U - 20, (b[2] - b[0]) * U + 40, (b[3] - b[1]) * U + 40].map(r1);
+  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${v.join(' ')}" width="${v[2]}" height="${v[3]}"><style>${STYLE}</style><rect x="${v[0]}" y="${v[1]}" width="${v[2]}" height="${v[3]}" fill="#fff" class="paper"/><g class="sch">${o.join('')}</g></svg>`, box: v };
+}
+
+// Search over rule-generated candidates; the score is measured on the finished, routed drawing. No randomness.
+
+
+
+
+
+const canMirror = it => (it.leaves?.length > 1 && !it.fold) || it.chain;
+// The order of lines in a file means nothing, but ties in the rules are settled by it. So start from the names,
+// scout a few fixed orders with little effort, and finish the most promising ones.
+function draw(cell, ast, opt = {}) {
+  const nat = (a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }) || JSON.stringify(a.pins).localeCompare(JSON.stringify(b.pins), 'en');
+  const base = cell.devices.slice().sort(nat), nd = base.length;
+  if (!nd) return null;
+  const deal = seed => { const o = base.slice(); let r = seed; for (let j = nd - 1; j > 0; j--) { r = r * 48271 % 2147483647; const q = r % (j + 1); [o[j], o[q]] = [o[q], o[j]]; } return o; };
+  const orders = nd > 30 ? [base] : [base, base.slice().reverse(), ...(nd <= 24 ? [11, 23, 37, 59, 71, 97] : [11]).map(deal)];
+  const go = (devices, o) => drawOnce({ ...cell, devices }, ast, o), rank = sc => sc.total + (sc.check.ok ? 0 : 1e6);
+  if (orders.length === 1) return go(base, opt); // large circuits: one fixed order
+  const scouts = orders.map((o, i) => ({ o, i, v: rank(go(o, { ...opt, budget: 12, passes: 0 })) })).sort((a, b) => a.v - b.v || a.i - b.i);
+  let best = null;
+  for (const { o } of scouts.slice(0, 2)) { const sc = go(o, opt); if (!best || rank(sc) < rank(best) - 0.01) best = sc; }
+  return best;
+}
+function drawOnce(cell, ast, opt = {}) {
+  const A = analyze(cell, ast);
+  if (!A.devs.length) return null;
+  const plan = prepare(A), n = plan.items.length, nd = A.devs.length;
+  let prm = { order: plan.items.map((_, i) => i), mirror: new Set(), flip: new Map(), tuck: new Set(plan.items.filter(i => i.hang).map(i => i.id)), gap: 3, rowGap: 4 };
+  let spent = 0; // effort is counted in steps, not time, so the result never depends on machine speed
+  const cheap = p => { spent += nd + 4; return estimate(realize(plan, p)); };
+  // Sifting: move every item to its best slot, until nothing improves.
+  let best = cheap(prm);
+  const tryP = q => { if (spent > 60000) return false; const c = cheap(q); if (c < best - 1e-6) { best = c; prm = q; return true; } return false; };
+  for (let pass = 0, go = true; go && pass < 6; pass++) {
+    go = false;
+    for (let it = 0; it < n; it++) {
+      for (let to = 0; to < n; to++) {
+        const o = prm.order.filter(i => i !== it); o.splice(to, 0, it);
+        if (tryP({ ...prm, order: o })) go = true;
+      }
+      if (canMirror(plan.items[it])) { const m = new Set(prm.mirror); m.has(it) ? m.delete(it) : m.add(it); if (tryP({ ...prm, mirror: m })) go = true; }
+    }
+    for (let len = 2; len <= 3 && n < 30; len++) for (let a = 0; a + len <= n; a++) for (let to = 0; to <= n - len; to++) {
+      const o = prm.order.slice(), seg = o.splice(a, len); o.splice(to, 0, ...seg);
+      if (tryP({ ...prm, order: o })) go = true;
+      if (tryP({ ...prm, order: (o.splice(to, len, ...seg.slice().reverse()), o) })) go = true;
+    }
+    if (n < 40) for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) { const o = prm.order.slice(); [o[i], o[j]] = [o[j], o[i]]; if (tryP({ ...prm, order: o })) go = true; }
+  }
+  const turned = p => { const m = new Set(p.mirror); plan.items.forEach(it => { if (canMirror(it)) m.has(it.id) ? m.delete(it.id) : m.add(it.id); }); return { ...p, order: p.order.slice().reverse(), mirror: m }; };
+  tryP(turned(prm));
+  const folded = new Set(plan.items.flatMap(it => (it.fold || []).flatMap(s => s.devs.map(d => d.id))));
+  // Refine on real drawings.
+  let evals = 0;
+  const budget = opt.budget ?? (nd <= 14 ? 260 : nd <= 30 ? 110 : nd <= 60 ? 30 : 6);
+  let work = 0;
+  const quick = opt.passes ?? (nd <= 16 ? 3 : 1), seen = new Map(); // the same placement comes up again and again
+  const real = (p, passes = quick) => { evals++; const pl = realize(plan, p), k = passes + [...pl.geo.values()].map(g => `|${g.x},${g.y},${+!!g.flip},${+!!g.hang},${+!!g.down}`).join(''); let sc = seen.get(k); if (!sc) { sc = route(pl, { passes }); seen.set(k, sc); } work += sc.work; return sc; };
+  let cur = real(prm);
+  const flow = p => {
+    const r = realize(plan, p);
+    let v = estimate(r) * 0.4 + backward(r);
+    for (const it of plan.items) v += it.hang ? (p.tuck.has(it.id) ? 0 : 25) : p.tuck.has(it.id) ? 6 : 0;
+    for (const [d, g] of r.geo) if (isTran(d) && !d.flat && d.dp === undefined && d.xc === undefined) { // a gate faces whatever drives it
+      const src = A.nets[d.pins[ctl(d)]].pins.filter(q => q.d !== d && (isTran(q.d) ? !q.d.flat && q.p === drn(q.d) : q.d.kind === 'x' && q.d.side.r.includes(q.p))).map(q => r.geo.get(q.d).x);
+      if (src.length && src.every(x => (g.flip ? x < g.x : x > g.x))) v += 14;
+    }
+    for (const [u, l] of plan.next) if (isTran(u) && isTran(l) && !folded.has(u.id) && r.geo.get(u).flip !== r.geo.get(l).flip) v += 3; // one column, one side for its gates
+    for (const it of plan.items) if (it.fold) { // gates of a folded-cascode branch face one way, and so do both tail sources
+      const n = it.fold[0].devs.filter(d => r.geo.get(d).flip).length;
+      v += 8 * Math.min(n, it.fold[0].devs.length - n);
+    } else if (it.quad) {
+      const t = it.tails.flatMap(s => s.devs.filter(isTran)).map(d => r.geo.get(d).flip);
+      v += 6 * t.filter(f => !f).length; // tail gates look towards the branches on the right
+    }
+    for (const it of plan.items) if (it.quad || it.split) { // the non-inverting input is the one on the left
+      const [a, b] = [it.leaves[0], it.leaves[3]].map(q => q.devs.find(d => d.dp !== undefined)).sort((p, q) => r.geo.get(p).x - r.geo.get(q).x).map(d => A.nets[d.pins[ctl(d)]].name);
+      if (/([-n]|minus|neg)!?$/i.test(a) && /([+p]|plus|pos)!?$/i.test(b)) v += 30;
+    }
+    return v;
+  };
+  let curS = cur.score + flow(prm);
+  const accept = q => { if (evals >= budget || work > 5e6) return false; const s = real(q), v = s.score + flow(q); if (v < curS - 0.01) { cur = s; curS = v; prm = q; return true; } return false; };
+  for (const it of plan.items) if (it.fold || it.quad) { // try whole branches turned round, and both tails together
+    const all = (ds) => { const f = new Map(prm.flip); ds.filter(isTran).forEach(d => f.set(d.id, !cur.geo.get(d).flip)); return { ...prm, flip: f }; };
+    accept(all((it.fold || it.tails).flatMap(s => s.devs)));
+  }
+  accept(turned(prm)); // the whole sheet seen from behind
+  for (const [g, r] of [[3, 6], [5, 4], [5, 6]]) if (nd > 5) accept({ ...prm, gap: g, rowGap: r });
+  for (let go = true; go && evals < budget && work <= 5e6;) {
+    go = false;
+    if (n < 16) for (let i = 0; i < n; i++) for (let to = 0; to < n; to++) if (Math.abs(to - i) > 1) { const o = prm.order.filter(x => x !== prm.order[i]); o.splice(to, 0, prm.order[i]); if (accept({ ...prm, order: o })) go = true; }
+    for (let i = 0; i + 1 < n; i++) { const o = prm.order.slice(); [o[i], o[i + 1]] = [o[i + 1], o[i]]; if (accept({ ...prm, order: o })) go = true; }
+    for (const it of plan.items) if (canMirror(it)) { const m = new Set(prm.mirror); m.has(it.id) ? m.delete(it.id) : m.add(it.id); if (accept({ ...prm, mirror: m })) go = true; }
+    for (const it of plan.items.filter(i => i.type === 'flat' && !isTran(i.devs[0])).sort((a, b) => (b.devs[0].kind === 'c') - (a.devs[0].kind === 'c'))) { const t = new Set(prm.tuck); t.has(it.id) ? t.delete(it.id) : t.add(it.id); if (accept({ ...prm, tuck: t })) go = true; }
+    for (const it of plan.items) if (it.fold) for (const d of it.fold[0].devs) { // mirrored branches turn together
+      const e = it.fold[1].devs.find(q => q.row === d.row && isTran(q)), f = new Map(prm.flip);
+      if (!isTran(d) || !e) continue;
+      for (const q of [d, e]) f.set(q.id, !cur.geo.get(q).flip);
+      if (accept({ ...prm, flip: f })) go = true;
+    }
+    for (const d of A.devs) if (isTran(d) && d.dp === undefined && d.xc === undefined && !d.flat && !folded.has(d.id)) {
+      const now = cur.geo.get(d).flip, f = new Map(prm.flip); f.set(d.id, !now);
+      if (accept({ ...prm, flip: f })) go = true;
+    }
+  }
+  const last = opt.passes ?? (nd > 25 ? 2 : 3);
+  let sc = quick === last ? cur : real(prm, last);
+  if (cur.score < sc.score) sc = cur;
+  for (let g = 0; sc.failed && g < 3; g++) { prm = { ...prm, gap: prm.gap + 3, rowGap: prm.rowGap + 2 }; sc = real(prm, last); }
+  sc.check = verify(sc); sc.evals = evals; sc.work = work; sc.spent = spent; sc.prm = prm; sc.total = sc.score + flow(prm);
+  return sc;
+}
+
+// Changes made by hand on a finished drawing. Everything not touched stays where it is, and every result is
+// checked against the netlist again; a change that cannot be drawn correctly returns null.
+
+
+
+
+
+// The drawing as plain data: { pos: {name: [x, y]}, flip: {name: mirrored}, wires, marks,
+// hand: [nets shaped by hand], rail: {t, b: {y, x1, x2}} for rails placed by hand }.
+const snapshot = (sc, hand = []) => ({
+  pos: Object.fromEntries([...sc.geo].map(([d, g]) => [d.name, [g.x, g.y]])),
+  flip: Object.fromEntries([...sc.geo].map(([d, g]) => [d.name, !!g.flip])),
+  wires: sc.wires.map(({ net, x1, y1, x2, y2 }) => ({ net, x1, y1, x2, y2 })),
+  marks: sc.marks.map(({ net, type, d, box, named, x, y }) => ({ net, type, d, box, named, x, y })), hand, rail: sc.rail,
+});
+function build(base, st, free, opt, keep = {}) { // free: nets to wire again, null keeps them all; keep: other contents for a net
+  const geo = new Map(), fixed = {};
+  for (const [d, g] of base.geo) { const [x, y] = st.pos[d.name], flip = st.flip[d.name]; geo.set(d, x === g.x && y === g.y && flip === !!g.flip ? g : { ...g, x, y, flip, hang: undefined }); }
+  for (const k in base.A.nets) if (!free || !free.has(k)) fixed[k] = keep[k] || { wires: st.wires.filter(w => w.net === k), marks: st.marks.filter(m => m.net === k) };
+  const sc = route({ ...base, geo }, { passes: 3, ...opt, fixed, rail: st.rail });
+  sc.check = verify(sc); sc.hand = st.hand; sc.rail = st.rail;
+  return sc;
+}
+const pinList = (geo, net) => { const out = []; for (const [d, g] of geo) { const h = shape(d, g); for (const p in h.pins) if (d.pins[p] === net) { out.push({ x: h.pins[p].x, y: h.pins[p].y, d }); if (h.thru && p === ctl(d)) out.push({ x: h.thru.x, y: h.thru.y, d }); } } return out; };
+// The pieces of a net as drawn: a supply is usually many short wires, each with its own symbol or place on the rail.
+function islands(st, geo, net) {
+  const all = [...st.wires.filter(w => w.net === net).map(w => ({ w })), ...st.marks.filter(m => m.net === net).map(m => ({ m })), ...pinList(geo, net).map(p => ({ p }))], up = all.map((_, i) => i);
+  const find = i => { while (up[i] !== i) i = up[i]; return i; }, ends = ({ w, m, p }) => w ? [[w.x1, w.y1], [w.x2, w.y2]] : [[(m || p).x, (m || p).y]];
+  const on = ({ w, m, p }, [x, y]) => w ? x >= Math.min(w.x1, w.x2) && x <= Math.max(w.x1, w.x2) && y >= Math.min(w.y1, w.y2) && y <= Math.max(w.y1, w.y2) : (m || p).x === x && (m || p).y === y;
+  for (let i = 0; i < all.length; i++) for (let j = 0; j < i; j++) if (ends(all[i]).some(q => on(all[j], q)) || ends(all[j]).some(q => on(all[i], q))) up[find(i)] = find(j);
+  const out = {}; all.forEach((q, i) => { const o = (out[find(i)] ||= { wires: [], marks: [], pins: [] }); q.w ? o.wires.push(q.w) : q.m ? o.marks.push(q.m) : o.pins.push(q.p); });
+  return Object.values(out);
+}
+const lone = ([a, b, c, e], [p, q, r, s]) => a > r || c < p || b > s || e < q;
+const core = (d, g) => { const s = shape(d, g), b = s.body.slice(); for (const p of Object.values(s.pins)) { b[0] = Math.min(b[0], p.x); b[1] = Math.min(b[1], p.y); b[2] = Math.max(b[2], p.x); b[3] = Math.max(b[3], p.y); } return b; };
+
+function movePart(base, st, { part, to, mirror }) {
+  const geo = build(base, st, null).geo, me = [...geo.keys()].find(d => d.name === part);
+  if (!me) return null;
+  const was = geo.get(me), g = { ...was, x: to ? Math.round(to[0]) : was.x, y: to ? Math.round(to[1]) : was.y, flip: !!was.flip !== !!mirror, hang: undefined };
+  const rest = [...geo].filter(([d]) => d !== me).map(([d, q]) => [core(d, q), extent(d, q)]);
+  const clear = q => { const a = core(me, q), b = extent(me, q); return rest.every(([c, e]) => lone(a, c) && (b[0] >= e[2] || b[2] <= e[0] || b[1] >= e[3] || b[3] <= e[1])); };
+  // A mirrored part stays in its column whenever its symbol fits there; only its name may come close to a neighbour.
+  let best = !to && rest.every(([c]) => lone(core(me, g), c)) ? { k: 0, q: g } : null; // on top of something else: slide to the nearest free place
+  for (let r = 0; r <= 40 && !(best && best.k <= r); r++) for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
+    const k = Math.hypot(dx, dy); if (Math.max(Math.abs(dx), Math.abs(dy)) !== r || (best && best.k <= k)) continue;
+    const q = { ...g, x: g.x + dx, y: g.y + dy }; if (clear(q)) best = { k, q };
+  }
+  if (!best) return null;
+  // Wire again what is connected to the part, and whatever it now stands on. Of a supply only the pieces concerned:
+  // symbols placed by hand elsewhere stay. A symbol or name that belongs to this part alone goes along with it.
+  const bx = extent(me, best.q), mv = [best.q.x - was.x, best.q.y - was.y], hits = b => !lone(b, bx);
+  const wb = w => [Math.min(w.x1, w.x2), Math.min(w.y1, w.y2), Math.max(w.x1, w.x2), Math.max(w.y1, w.y2)], mb = m => m.type === 'rail' ? [m.x, m.y, m.x, m.y] : [Math.min(m.box[0], m.x), Math.min(m.box[1], m.y), Math.max(m.box[2], m.x), Math.max(m.box[3], m.y)];
+  const touched = new Set(Object.values(me.pins));
+  for (const w of st.wires) if (hits(wb(w))) touched.add(w.net);
+  for (const m of st.marks) if (hits(mb(m))) touched.add(m.net);
+  const along = i => ({ wires: i.wires.map(w => ({ ...w, x1: w.x1 + mv[0], x2: w.x2 + mv[0], y1: w.y1 + mv[1], y2: w.y2 + mv[1] })), marks: i.marks.map(m => ({ ...m, x: m.x + mv[0], y: m.y + mv[1], box: [m.box[0] + mv[0], m.box[1] + mv[1], m.box[2] + mv[0], m.box[3] + mv[1]] })) });
+  const parts = carry => {
+    const free = new Set(), keep = {}, marks = [];
+    for (const k of touched) {
+      const kept = [], isl = islands(st, geo, k); let gone = 0;
+      for (const i of isl) {
+        if (i.pins.some(p => p.d === me)) {
+          if (carry && i.pins.every(p => p.d === me) && !i.marks.some(m => m.type === 'rail')) { const a = along(i); kept.push(a); marks.push(...a.marks.map(m => ({ ...m, net: k }))); } else gone++;
+        } else if (i.wires.some(w => hits(wb(w))) || i.marks.some(m => hits(mb(m)))) gone++; else kept.push(i);
+      }
+      if (gone && !base.A.nets[k].rail) { free.add(k); continue; }
+      keep[k] = { wires: kept.flatMap(i => i.wires), marks: kept.flatMap(i => i.marks), partial: gone > 0 };
+    }
+    return { free, keep, marks };
+  };
+  const next = f => ({ ...st, pos: { ...st.pos, [part]: [best.q.x, best.q.y] }, flip: { ...st.flip, [part]: best.q.flip }, hand: st.hand.filter(k => !f.has(k)) });
+  const A = base.A, wide = new Set(Object.keys(A.nets).filter(k => touched.has(k) || !st.hand.includes(k))), all = new Set([...wide, A.power, A.ground]);
+  // A symbol taken along must land on empty paper.
+  const free = (sc, m) => ![...sc.shapes].some(([, s]) => over(s.body, m.box) || s.texts.some(t => over(textBox(t), m.box))) && !sc.wires.some(w => w.net !== m.net && over(wb(w), m.box)) && !sc.marks.some(q => q.type !== 'rail' && !(q.net === m.net && q.x === m.x && q.y === m.y) && over(q.box, m.box));
+  for (const carry of mirror ? [false] : [true, false]) { const p = parts(carry), sc = build(base, next(p.free), p.free, {}, p.keep); if (sc.check.ok && p.marks.every(m => free(sc, m))) return sc; }
+  for (const [f, opt] of [[wide, {}], [wide, { cut: 40 }], [all, {}]]) { const sc = build(base, next(f), f, opt); if (sc.check.ok) return sc; }
+  return null;
+}
+const over = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
+// A supply symbol, port or net name: its own bit of wire is taken away and drawn again to the new place.
+function moveMark(base, st, { mark, by }) {
+  const m = st.marks[mark]; if (!m || m.type === 'rail') return null;
+  const { geo } = build(base, st, null), isl = islands(st, geo, m.net), me = isl.find(i => i.marks.includes(m)), pin = me.pins[0]; if (!pin) return null;
+  const hold = new Set([...me.pins, ...me.marks.filter(q => q !== m)].map(p => key(p.x, p.y)));
+  let es = me.wires.flatMap(w => { const h = w.y1 === w.y2, x = Math.min(w.x1, w.x2), y = Math.min(w.y1, w.y2), L = Math.abs(w.x2 - w.x1) + Math.abs(w.y2 - w.y1); return Array.from({ length: L }, (_, i) => h ? [x + i, y, x + i + 1, y] : [x, y + i, x, y + i + 1]); });
+  for (let go = true; go;) { // from the symbol back to the first pin or branch
+    const n = {}; for (const e of es) for (const k of [key(e[0], e[1]), key(e[2], e[3])]) n[k] = (n[k] || 0) + 1;
+    const left = es.filter(e => [key(e[0], e[1]), key(e[2], e[3])].every(k => n[k] > 1 || hold.has(k))); go = left.length < es.length; es = left;
+  }
+  const rest = isl.filter(i => i !== me), want = { type: m.type, d: m.d, x: m.x + Math.round(by[0]), y: m.y + Math.round(by[1]), from: [pin.x, pin.y] };
+  const keep = { [m.net]: { wires: [...rest.flatMap(i => i.wires), ...es.map(([x1, y1, x2, y2]) => ({ net: m.net, x1, y1, x2, y2 }))], marks: st.marks.filter(q => q.net === m.net && q !== m), want } };
+  const sc = build(base, { ...st, hand: [...new Set([...st.hand, m.net])] }, null, {}, keep), at = sc.marks.filter(q => q.net === m.net);
+  return sc.check.ok && !sc.failed && !at.some(q => q.type === m.type && q.x === m.x && q.y === m.y) ? sc : null;
+}
+// A supply rail moves up and down; pulled at one end it also gets longer or shorter.
+function moveRail(base, st, { rail, by, end }) {
+  const now = build(base, st, null), find = sc => sc.rails.find(r => (r.rail === 'p' ? 't' : 'b') === rail), r = find(now); if (!r) return null;
+  const set = { ...st.rail?.[rail] };
+  if (by[1]) set.y = r.y + Math.round(by[1]);
+  if (end) set[end] = r[end] + Math.round(by[0]);
+  const sc = build(base, { ...st, rail: { ...st.rail, [rail]: set } }, null), q = find(sc);
+  if (set.y !== undefined) set.y = q.y; if (end) set[end] = q[end];
+  return sc.check.ok && (q.y !== r.y || q.x1 !== r.x1 || q.x2 !== r.x2) ? sc : null;
+}
+
+const key = (x, y) => x + ',' + y;
+// The straight run a piece belongs to: it carries on through branches, but stops at device pins.
+function run(wires, w, pins) {
+  const h = w.y1 === w.y2, c = h ? w.y1 : w.x1, on = wires.filter(q => q.net === w.net && (q.y1 === q.y2) === h && (h ? q.y1 : q.x1) === c).map(q => h ? [Math.min(q.x1, q.x2), Math.max(q.x1, q.x2)] : [Math.min(q.y1, q.y2), Math.max(q.y1, q.y2)]);
+  let a = h ? Math.min(w.x1, w.x2) : Math.min(w.y1, w.y2), b = h ? Math.max(w.x1, w.x2) : Math.max(w.y1, w.y2);
+  const stop = t => pins.has(h ? key(t, c) : key(c, t));
+  for (let go = true; go;) { go = false; for (const [p, q] of on) { if (q === a && !stop(a)) { a = p; go = true; } if (p === b && !stop(b)) { b = q; go = true; } } }
+  return { h, c, a, b };
+}
+const pinsOf = (sc, net) => new Set(pinList(sc.geo, net).map(p => key(p.x, p.y)));
+function runs(sc) { // which pieces move together, for the page
+  const pins = {}, ids = {};
+  return sc.wires.map(w => { const r = run(sc.wires, w, pins[w.net] ||= pinsOf(sc, w.net)), k = [w.net, r.h, r.c, r.a, r.b].join('|'); return (ids[k] ??= Object.keys(ids).length); });
+}
+
+function moveWire(base, st, { wire, by }) {
+  const now = build(base, st, null), net = wire.net, pins = pinsOf(now, net), mine = st.wires.filter(w => w.net === net), r = run(mine, wire, pins);
+  const N = base.A.nets[net], railY = net === base.A.power && N.rail === 'p' ? now.railY[0] : net === base.A.ground ? now.railY[1] : null, marks = st.marks.filter(m => m.net === net && m.type !== 'rail');
+  const P = (t, c) => r.h ? [t, c] : [c, t], edges = new Set(), inRun = (x, y, d) => (d === 0) === r.h && (r.h ? y : x) === r.c && (r.h ? x : y) >= r.a && (r.h ? x : y) < r.b;
+  for (const w of mine) { const d = w.y1 === w.y2 ? 0 : 1, x = Math.min(w.x1, w.x2), y = Math.min(w.y1, w.y2), L = Math.abs(w.x2 - w.x1) + Math.abs(w.y2 - w.y1); for (let i = 0; i < L; i++) { const e = d ? [x, y + i, 1] : [x + i, y, 0]; if (!inRun(...e)) edges.add(e.join()); } }
+  if (r.b <= r.a) return null;
+  const touched = (x, y) => [[x, y, 0], [x, y, 1], [x - 1, y, 0], [x, y - 1, 1]].some(e => edges.has(e.join()));
+  const attempt = (c, jog) => { // jog: steps kept at a pin before the wire turns off, so it can pass the part's body
+    const add = [], line = (p, q, u, d) => { for (let i = Math.min(p, q); i < Math.max(p, q); i++) add.push(d ? [u, i, 1] : [i, u, 0]); };
+    const ts = [], moved = new Set();
+    for (let t = r.a; t <= r.b; t++) {
+      const [x, y] = P(t, r.c), pin = pins.has(key(x, y)), other = touched(x, y), mk = marks.filter(m => m.x === x && m.y === y);
+      if (!r.h && y === railY) { ts.push(t); continue; } // slides along the rail
+      if (mk.length && !pin && !other) { mk.forEach(m => moved.add(m)); ts.push(t); continue; } // a label or supply symbol at the end goes along
+      if (pin || other || mk.length) ts.push(t);
+    }
+    const lo = Math.min(...ts), hi = Math.max(...ts);
+    line(lo, hi, c, r.h ? 0 : 1);
+    for (const t of ts) { const [x, y] = P(t, r.c); if ((!r.h && y === railY) || marks.some(m => moved.has(m) && m.x === x && m.y === y)) continue; const u = !jog || !pins.has(key(x, y)) ? t : t === lo ? t + jog : t === hi ? t - jog : t; if (u < lo || u > hi) return null; line(t, u, r.c, r.h ? 0 : 1); line(r.c, c, u, r.h ? 1 : 0); }
+    const ms = marks.map(m => { if (!moved.has(m)) return m; const [dx, dy] = r.h ? [0, c - r.c] : [c - r.c, 0]; return { ...m, x: m.x + dx, y: m.y + dy, box: [m.box[0] + dx, m.box[1] + dy, m.box[2] + dx, m.box[3] + dy] }; });
+    // Keep a tree (the moved run first), then drop ends that lead nowhere.
+    const up = {}, find = k => { while (up[k] !== undefined) k = up[k]; return k; }, ends = ([x, y, d]) => [[x, y], d ? [x, y + 1] : [x + 1, y]], node = ([x, y]) => y === railY ? 'rail' : key(x, y);
+    let tree = [], seen = new Set();
+    for (const e of [...add, ...[...edges].map(k => k.split(',').map(Number))]) { if (seen.has(e.join())) continue; seen.add(e.join()); const [a, b] = ends(e).map(node).map(find); if (a === b) continue; up[a] = b; tree.push(e); }
+    const hold = new Set([...pins, ...ms.map(m => key(m.x, m.y)), 'rail']);
+    for (let go = true; go;) {
+      const deg = {}; for (const e of tree) for (const q of ends(e)) deg[node(q)] = (deg[node(q)] || 0) + 1;
+      const keep = tree.filter(e => ends(e).every(q => deg[node(q)] > 1 || hold.has(node(q)))); go = keep.length < tree.length; tree = keep;
+    }
+    const wires = tree.map(([x, y, d]) => ({ net, x1: x, y1: y, x2: d ? x : x + 1, y2: d ? y + 1 : y }));
+    if (railY !== null) for (const x of new Set(tree.flatMap(ends).filter(q => q[1] === railY).map(q => q[0]))) ms.push({ net, type: 'rail', d: railY === now.railY[0] ? 3 : 1, box: [0, 0, -1, -1], x, y: railY });
+    const sc = build(base, { ...st, wires: st.wires.filter(w => w.net !== net).concat(wires), marks: st.marks.filter(m => m.net !== net).concat(ms), hand: [...new Set([...st.hand, net])] }, null);
+    return sc.check.ok ? sc : null;
+  };
+  const want = r.c + Math.round(by), [top, bot] = now.railY;
+  for (const k of [0, 1, -1, 2, -2, 3, -3]) { // the exact place, or the nearest one that works
+    const c = want + k; if (c === r.c || (r.h && ((top !== null && c <= top) || (bot !== null && c >= bot)))) continue;
+    for (let jog = 0; jog <= 5; jog++) { const sc = attempt(c, jog); if (sc) return sc; }
+  }
+  return null;
+}
+function edit(base, st, op) { return !op ? build(base, st, null) : op.part ? movePart(base, st, op) : op.rail ? moveRail(base, st, op) : op.mark !== undefined ? moveMark(base, st, op) : moveWire(base, st, op); }
+
+// One request from the page: text + chosen cell in, SVG + check result out.
+
+
+
+
+
+const memo = { text: null, cells: new Map() }; // finished automatic drawings of the current text
+function handle(m) {
+  const base = { id: m.id, keep: m.keep, cells: [], warnings: [], cell: null };
+  try {
+    const ast = parse(m.text), subs = Object.entries(ast.subckts).filter(([, c]) => c && c.devices.length);
+    const cells = subs.map(([key, c]) => ({ key: 's:' + key, label: c.name, c }));
+    if (ast.top.devices.length) cells.unshift({ key: 'top', label: '最上層', c: ast.top });
+    const out = { ...base, warnings: ast.warnings, cells: cells.map(({ key, label }) => ({ key, label })) };
+    if (!cells.length) return { ...out, message: m.text.trim() ? '找不到可以畫的元件。請確認內容是 SPICE、CDL 或 Spectre 格式。' : '在左邊貼上 netlist，這裡就會畫出電路圖。' };
+    const want = m.cell && (cells.find(c => c.key === m.cell) || cells.find(c => c.key === 's:' + m.cell));
+    const used = new Set([ast.top, ...subs.map(s => s[1])].flatMap(c => c.devices.map(d => (d.model || '').toLowerCase())));
+    const pick = want || cells.find(c => c.key === 'top') || cells.filter(c => !used.has(c.key.slice(2))).pop() || cells[cells.length - 1];
+    if (memo.text !== m.text) { memo.text = m.text; memo.cells.clear(); }
+    if (!memo.cells.has(pick.key)) memo.cells.set(pick.key, draw(pick.c, ast));
+    let sc = memo.cells.get(pick.key);
+    if (m.from) { sc = edit(sc, m.from, m.op); if (!sc) return { ...base, refused: true }; }
+    const state = snapshot(sc, sc.hand);
+    runs(sc).forEach((k, i) => { sc.wires[i].run = k; });
+    const r = render(sc, { netNames: m.names });
+    const A = sc.A, idle = pick.c.ports.filter(p => !A.nets[p].pins.length).map(p => A.nets[p].name), gs = [...A.gnd].filter(k => A.nets[k].pins.length).map(k => A.nets[k].name);
+    if (idle.length) out.warnings = [...out.warnings, `接腳 ${idle.join('、')} 沒有接到任何元件，圖上不會出現`];
+    if (gs.length > 1) out.warnings = [...out.warnings, `${gs.join(' 和 ')} 在檔案裡是不同的地節點，圖上也分開處理`];
+    const label = pick.key === 'top' ? 'top' : pick.label;
+    return { ...out, cell: pick.key, label, svg: r.svg, box: r.box, state, check: sc.check, structures: sc.A.structures.map(s => [s.type, s.devs.map(d => d.name).join('、')]) };
+  } catch (e) { return { ...base, message: '這份 netlist 畫不出來：' + e.message }; }
+}
+</script>
+<script>
+const EXAMPLES = [{"title":"五顆電晶體 OTA","text":"* 五顆電晶體 OTA\n.subckt ota5t inp inn out vb vdd vss\nM1 n1  inp tail vss nmos W=10u L=0.5u\nM2 out inn tail vss nmos W=10u L=0.5u\nM3 n1  n1  vdd  vdd pmos W=20u L=0.5u\nM4 out n1  vdd  vdd pmos W=20u L=0.5u\nM5 tail vb vss  vss nmos W=20u L=1u\n.ends\n"},{"title":"兩級 Miller 補償運算放大器","text":"* 兩級 Miller 補償運算放大器\n.subckt opamp2 inn inp out ibias vdd vss\nM1 n1 inn tail vdd pmos W=20u L=0.5u\nM2 n2 inp tail vdd pmos W=20u L=0.5u\nM3 n1 n1 vss vss nmos W=5u L=0.5u\nM4 n2 n1 vss vss nmos W=5u L=0.5u\nM5 tail ibias vdd vdd pmos W=20u L=1u\nM6 out n2 vss vss nmos W=40u L=0.5u\nM7 out ibias vdd vdd pmos W=80u L=1u\nM8 ibias ibias vdd vdd pmos W=10u L=1u\nRz n2 nz 2k\nCc nz out 3p\nCL out vss 5p\n.ends\n"},{"title":"摺疊疊接 OTA","text":"* 摺疊疊接 OTA\n.subckt folded inp inn out vbn vbp vcn vcp vdd vss\nM0 tail vbn vss vss nmos W=20u L=1u\nM1 f1 inp tail vss nmos W=20u L=0.5u\nM2 f2 inn tail vss nmos W=20u L=0.5u\nM3 f1 vbp vdd vdd pmos W=40u L=1u\nM4 f2 vbp vdd vdd pmos W=40u L=1u\nM5 m1 vcp f1 vdd pmos W=20u L=0.5u\nM6 out vcp f2 vdd pmos W=20u L=0.5u\nM7 m1 vcn g1 vss nmos W=10u L=0.5u\nM8 out vcn g2 vss nmos W=10u L=0.5u\nM9 g1 m1 vss vss nmos W=10u L=1u\nM10 g2 m1 vss vss nmos W=10u L=1u\nCL out vss 2p\n.ends\n"},{"title":"套筒式疊接放大器","text":"* 套筒式疊接放大器\n.subckt tele inp inn out vb vcn vcp vdd vss\nM0 tail vb vss vss nmos W=20u L=1u\nM1 a inp tail vss nmos W=20u L=0.5u\nM2 b inn tail vss nmos W=20u L=0.5u\nM3 x vcn a vss nmos W=20u L=0.5u\nM4 out vcn b vss nmos W=20u L=0.5u\nM5 x vcp c vdd pmos W=40u L=0.5u\nM6 out vcp d vdd pmos W=40u L=0.5u\nM7 c x vdd vdd pmos W=40u L=0.5u\nM8 d x vdd vdd pmos W=40u L=0.5u\n.ends\n"},{"title":"能隙參考電壓","text":"* 能隙參考電壓\n.subckt bandgap vref vdd gnd\nMP1 a g vdd vdd pmos W=10u L=2u\nMP2 b g vdd vdd pmos W=10u L=2u\nMP3 vref g vdd vdd pmos W=10u L=2u\nMN1 g a t gnd nmos W=5u L=1u\nMN2 h b t gnd nmos W=5u L=1u\nMP4 h h vdd vdd pmos W=5u L=1u\nMP5 g h vdd vdd pmos W=5u L=1u\nMN3 t vref gnd gnd nmos W=5u L=2u\nQ1 gnd gnd a pnp\nR1 b e2 5.4k\nQ2 gnd gnd e2 pnp\nR2 vref e3 50k\nQ3 gnd gnd e3 pnp\n.ends\n"},{"title":"共射極放大器","text":"* 共射極放大器\nVCC vcc 0 12\nVin in 0 AC 1\nC1 in b 10u\nR1 vcc b 47k\nR2 b 0 10k\nRC vcc c 3.3k\nQ1 c b e 2N3904\nRE e 0 1k\nCE e 0 100u\nC2 c out 10u\nRL out 0 10k\n.model 2N3904 NPN(BF=200)\n.end\n"},{"title":"二階 RC 低通濾波器","text":"* 二階 RC 低通濾波器\nV1 in 0 AC 1\nR1 in a 1k\nC1 a 0 100n\nR2 a out 10k\nC2 out 0 10n\n.end\n"},{"title":"二輸入 NAND","text":"* 二輸入 NAND\n.subckt nand2 a b y vdd gnd\nMP1 y a vdd vdd pmos W=2u L=0.18u\nMP2 y b vdd vdd pmos W=2u L=0.18u\nMN1 y a n1 gnd nmos W=2u L=0.18u\nMN2 n1 b gnd gnd nmos W=2u L=0.18u\n.ends\n"},{"title":"6T SRAM","text":"* 6T SRAM\n.subckt sram6t bl blb wl vdd gnd\nMP1 q  qb vdd vdd pmos W=0.2u L=0.18u\nMN1 q  qb gnd gnd nmos W=0.4u L=0.18u\nMP2 qb q  vdd vdd pmos W=0.2u L=0.18u\nMN2 qb q  gnd gnd nmos W=0.4u L=0.18u\nMA1 bl  wl q  gnd nmos W=0.3u L=0.18u\nMA2 blb wl qb gnd nmos W=0.3u L=0.18u\n.ends\n"},{"title":"StrongARM 比較器","text":"* StrongARM 比較器\n.subckt strongarm inp inn clk outp outn vdd gnd\nM1 x inp t gnd nmos W=8u L=0.18u\nM2 y inn t gnd nmos W=8u L=0.18u\nM3 outn outp x gnd nmos W=4u L=0.18u\nM4 outp outn y gnd nmos W=4u L=0.18u\nM5 outn outp vdd vdd pmos W=4u L=0.18u\nM6 outp outn vdd vdd pmos W=4u L=0.18u\nM7 t clk gnd gnd nmos W=8u L=0.18u\nMS1 outn clk vdd vdd pmos W=2u L=0.18u\nMS2 outp clk vdd vdd pmos W=2u L=0.18u\n.ends\n"},{"title":"階層式 D 型正反器：點方塊看內部","text":"* 階層式 D 型正反器：點方塊看內部\n.subckt inv a y vdd gnd\nMP y a vdd vdd pmos W=2u L=0.18u\nMN y a gnd gnd nmos W=1u L=0.18u\n.ends\n.subckt tg a b en enb vdd gnd\nMN a en b gnd nmos W=1u L=0.18u\nMP a enb b vdd pmos W=2u L=0.18u\n.ends\n.subckt latch d q en enb vdd gnd\nX1 d m en enb vdd gnd tg\nX2 m qb vdd gnd inv\nX3 qb q vdd gnd inv\nX4 q m enb en vdd gnd tg\n.ends\n.subckt dff d clk q vdd gnd\nXI1 clk ckb vdd gnd inv\nXI2 ckb ck vdd gnd inv\nXM d mq ckb ck vdd gnd latch\nXS mq q ck ckb vdd gnd latch\n.ends\nXFF1 d clk q vdd gnd dff\nVDD vdd gnd 1.8\n.end\n"},{"title":"Sallen-Key 低通濾波器","text":"* Sallen-Key 低通濾波器\n.subckt opa inp inn out\nE1 out 0 inp inn 1e5\n.ends\nV1 in 0 AC 1\nR1 in a 10k\nR2 a b 10k\nC1 a out 2.2n\nC2 b 0 1n\nX1 b fb out opa\nRf out fb 10k\nRg fb 0 10k\n.end\n"},{"title":"全差動放大器與共模回授（CDL 寫法）","text":"* 全差動放大器與共模回授（CDL 寫法）\n*.GLOBAL vdd! gnd!\n.SUBCKT fda VIP VIN VON VOP VBN VCM\n*.PININFO VIP:I VIN:I VBN:I VCM:I VON:O VOP:O\nMM0 tail VBN gnd! gnd! nch W=4u L=1u\nMM1 VON VIP tail gnd! nch W=8u L=200n\nMM2 VOP VIN tail gnd! nch W=8u L=200n\nMM3 VON cmfb vdd! vdd! pch W=16u L=500n\nMM4 VOP cmfb vdd! vdd! pch W=16u L=500n\nRR1 VON sense 50K\nRR2 sense VOP 50K\nMM5 t2 VBN gnd! gnd! nch W=4u L=1u\nMM6 d7 sense t2 gnd! nch W=4u L=200n\nMM7 cmfb VCM t2 gnd! nch W=4u L=200n\nMM8 cmfb cmfb vdd! vdd! pch W=8u L=500n\nMM9 d7 d7 vdd! vdd! pch W=8u L=500n\n.ENDS\n"},{"title":"反相器鏈（輸出緩衝器）","text":"* 反相器鏈（輸出緩衝器）\n.subckt buf in out vdd gnd\nMP1 a in vdd vdd pmos W=2u L=0.18u\nMN1 a in gnd gnd nmos W=1u L=0.18u\nMP2 b a vdd vdd pmos W=6u L=0.18u\nMN2 b a gnd gnd nmos W=3u L=0.18u\nMP3 out b vdd vdd pmos W=18u L=0.18u\nMN3 out b gnd gnd nmos W=9u L=0.18u\n.ends\n"},{"title":"交叉耦合 LC 振盪器","text":"* 交叉耦合 LC 振盪器\n.subckt lcvco outp outn iref vdd gnd\nL1 vdd outp 2n\nL2 vdd outn 2n\nC1 outp outn 500f\nM1 outp outn t gnd nmos W=20u L=0.13u\nM2 outn outp t gnd nmos W=20u L=0.13u\nM3 t iref gnd gnd nmos W=40u L=0.5u\nM4 iref iref gnd gnd nmos W=10u L=0.5u\n.ends\n"},{"title":"自偏壓互補摺疊疊接放大器（Bazes VCDA）","text":"* 自偏壓互補摺疊疊接放大器（Bazes VCDA）\n.subckt vcda inp inn out vdd vss\nM3 tp bias vdd vdd pch W=20u L=0.5u\nM1a a2 inp tp vdd pch W=20u L=0.5u\nM1b b2 inn tp vdd pch W=20u L=0.5u\nM4 tn bias vss vss nch W=8u L=0.5u\nM2a a1 inp tn vss nch W=8u L=0.5u\nM2b b1 inn tn vss nch W=8u L=0.5u\nM5a a1 bias vdd vdd pch W=20u L=0.5u\nM7a bias bias a1 vdd pch W=20u L=0.5u\nM8a bias bias a2 vss nch W=8u L=0.5u\nM6a a2 bias vss vss nch W=8u L=0.5u\nM5b b1 bias vdd vdd pch W=20u L=0.5u\nM7b out bias b1 vdd pch W=20u L=0.5u\nM8b out bias b2 vss nch W=8u L=0.5u\nM6b b2 bias vss vss nch W=8u L=0.5u\n.ends\n"},{"title":"Rail-to-rail input, class-AB output (after Hogervorst et al., JSSC 1994, Fig. 11)","text":"* Rail-to-rail input, class-AB output (after Hogervorst et al., JSSC 1994, Fig. 11)\n.subckt class_ab inp inn out vb1 vb4 ibp ibn vabp vabn vdd vss\nMbp tp ibp vdd vdd pch W=40u L=1u\nMbn tn ibn vss vss nch W=15u L=1u\nM1 d1 inn tp vdd pch W=45u L=2u\nM2 d2 inp tp vdd pch W=45u L=2u\nM3 d3 inn tn vss nch W=15u L=2u\nM4 d4 inp tn vss nch W=15u L=2u\nM11 d3 g1 vdd vdd pch W=90u L=2u\nM12 d4 g1 vdd vdd pch W=90u L=2u\nM13 g1 vb1 d3 vdd pch W=90u L=2u\nM14 gp vb1 d4 vdd pch W=90u L=2u\nM15 g2 vb4 d1 vss nch W=50u L=2u\nM16 gn vb4 d2 vss nch W=50u L=2u\nM17 d1 g2 vss vss nch W=36u L=2u\nM18 d2 g2 vss vss nch W=36u L=2u\nM27 g1 vabn g2 vss nch W=20u L=2u\nM28 g2 vabp g1 vdd pch W=60u L=2u\nM19 gp vabn gn vss nch W=20u L=2u\nM20 gn vabp gp vdd pch W=60u L=2u\nM25 out gp vdd vdd pch W=120u L=2u\nM26 out gn vss vss nch W=40u L=2u\nCM1 gp out 2p\nCM2 gn out 2p\n.ends\n"},{"title":"Recycling folded-cascode OTA (after the conventional RFC OTA in Sensors 2025, 25(8) 2523, Fig. 1)","text":"* Recycling folded-cascode OTA (after the conventional RFC OTA in Sensors 2025, 25(8) 2523, Fig. 1)\n.subckt rfc_ota inp inn out vbp vcp vcn vdd vss\nM0 tail vbp vdd vdd pch W=40u L=0.5u\nM1A x1 inp tail vdd pch W=20u L=0.3u\nM1B y2 inp tail vdd pch W=20u L=0.3u\nM2B y1 inn tail vdd pch W=20u L=0.3u\nM2A x2 inn tail vdd pch W=20u L=0.3u\nM11 y1 vcn z1 vss nch W=5u L=0.3u\nM12 y2 vcn z2 vss nch W=5u L=0.3u\nM3B x1 y1 vss vss nch W=15u L=0.5u\nM3A z1 y1 vss vss nch W=5u L=0.5u\nM4A z2 y2 vss vss nch W=5u L=0.5u\nM4B x2 y2 vss vss nch W=15u L=0.5u\nM5 g9 vcn x1 vss nch W=10u L=0.3u\nM6 out vcn x2 vss nch W=10u L=0.3u\nM7 g9 vcp s7 vdd pch W=20u L=0.3u\nM8 out vcp s8 vdd pch W=20u L=0.3u\nM9 s7 g9 vdd vdd pch W=20u L=0.5u\nM10 s8 g9 vdd vdd pch W=20u L=0.5u\n.ends\n"},{"title":"LDO with folded-cascode error amplifier and MOS capacitors (after Electronics 2022, 11(6) 949, Fig. 3, simplified)","text":"* LDO with folded-cascode error amplifier and MOS capacitors (after Electronics 2022, 11(6) 949, Fig. 3, simplified)\n.subckt ldo_fc vref vout vb1 vb2 vb3 vbn vdd vss\nMT t vbn vss vss nch W=10u L=1u\nM1A a1 vfb t vss nch W=20u L=0.5u\nM1B a2 vref t vss nch W=20u L=0.5u\nM2A a1 vb1 vdd vdd pch W=20u L=1u\nM2B a2 vb1 vdd vdd pch W=20u L=1u\nM3A m vb2 a1 vdd pch W=20u L=0.5u\nM3B v1 vb2 a2 vdd pch W=20u L=0.5u\nM4A m vb3 b1 vss nch W=10u L=0.5u\nM4B v1 vb3 b2 vss nch W=10u L=0.5u\nM5A b1 m vss vss nch W=10u L=1u\nM5B b2 m vss vss nch W=10u L=1u\nMP vout v1 vdd vdd pch W=5000u L=0.18u\nMC vout v1 vout vout pch W=10u L=2u m=20\nMD vss vdd vss vss nch W=20u L=5u m=10\nRf1 vout vfb 100k\nRf2 vfb vss 100k\nCL vout vss 1u\n.ends\n"},{"title":"Three-stage amplifier with nested Miller compensation (topology of Eschauzier et al., JSSC 1992, Fig. 2, in CMOS)","text":"* Three-stage amplifier with nested Miller compensation (topology of Eschauzier et al., JSSC 1992, Fig. 2, in CMOS)\n.subckt nmc inp inn out vbp vbn vdd vss\nM0 t vbp vdd vdd pch W=20u L=1u\nM1 n1 inn t vdd pch W=20u L=0.5u\nM2 n2 inp t vdd pch W=20u L=0.5u\nM3 n1 n1 vss vss nch W=5u L=1u\nM4 n2 n1 vss vss nch W=5u L=1u\nM5 n3 n2 vss vss nch W=10u L=0.5u\nM6 n3 n3 vdd vdd pch W=10u L=0.5u\nM7 n4 n3 vdd vdd pch W=20u L=0.5u\nM8 n4 vbn vss vss nch W=10u L=1u\nM9 out n4 vss vss nch W=80u L=0.35u\nM10 out vbp vdd vdd pch W=100u L=1u\nCm1 n2 out 4p\nCm2 n4 out 2p\nCL out vss 20p\n.ends\n"},{"title":"Fully differential folded cascode with gain boosting and CMFB block (organisation of Rosenfeld et al., 2003, simplified)","text":"* Fully differential folded cascode with gain boosting and CMFB block (organisation of Rosenfeld et al., 2003, simplified)\n.subckt boost_p inp inn out vdd vss\n.ends\n.subckt boost_n inp inn out vdd vss\n.ends\n.subckt cmfb vop von vcm out vdd vss\n.ends\n.subckt fd_gb inp inn vop von vbt vbp vrp vrn vcm vdd vss\nM0 t vbt vss vss nch W=40u L=0.5u\nM1 f1 inp t vss nch W=60u L=0.2u\nM2 f2 inn t vss nch W=60u L=0.2u\nM3 f1 vbp vdd vdd pch W=80u L=0.5u\nM4 f2 vbp vdd vdd pch W=80u L=0.5u\nM5 von gp1 f1 vdd pch W=60u L=0.2u\nM6 vop gp2 f2 vdd pch W=60u L=0.2u\nM7 von gn1 s1 vss nch W=30u L=0.2u\nM8 vop gn2 s2 vss nch W=30u L=0.2u\nM9 s1 vcmfb vss vss nch W=20u L=0.5u\nM10 s2 vcmfb vss vss nch W=20u L=0.5u\nXA1 vrp f1 gp1 vdd vss boost_p\nXA2 vrp f2 gp2 vdd vss boost_p\nXA3 vrn s1 gn1 vdd vss boost_n\nXA4 vrn s2 gn2 vdd vss boost_n\nXC vop von vcm vcmfb vdd vss cmfb\n.ends\n"}];
+const $ = id => document.getElementById(id);
+// The drawing engine runs in a worker so typing stays smooth; if workers are blocked it runs here instead.
+const code = $('engine').textContent;
+let worker = null, local = null, seq = 0;
+const runLocal = m => { local ||= new Function(code + ';return handle')(); setTimeout(() => done(local(m)), 0); };
+function startWorker() {
+  try {
+    worker = new Worker(URL.createObjectURL(new Blob([code + ';onmessage=e=>postMessage(handle(e.data))'], { type: 'text/javascript' })));
+    worker.onmessage = e => { busy = false; done(e.data); };
+    worker.onerror = () => { worker = null; busy = false; if (last) runLocal(last); };
+  } catch { worker = null; }
+}
+let cell = null, stack = [], cur = null, vb = null, fit = null, last = null, shown = '', busy = false, timer = 0;
+startWorker();
+// Changes made by hand, per drawn circuit; forgotten when the netlist changes.
+let hand = {}, trial = null, sel = null, over = null; // sel: chosen part; over: part under the pointer
+const mine = () => (hand[cell] ||= { state: null, past: [] });
+function request(keep, op) {
+  trial = op ? { op, before: mine().state } : null;
+  last = { id: ++seq, from: op ? cur.state : mine().state, op, text: $('src').value, cell, names: $('names').checked, keep: !!keep && !!cur?.svg && shown === $('src').value + cell };
+  $('status').className = 'busy'; $('status').textContent = '繪製中…';
+  if (!worker) return runLocal(last);
+  if (busy) { worker.terminate(); startWorker(); if (!worker) return runLocal(last); } // an outdated drawing is still running
+  busy = true; worker.postMessage(last);
+}
+const el = (t, c, s) => { const e = document.createElement(t); if (c) e.className = c; if (s !== undefined) e.textContent = s; return e; };
+function done(r) {
+  if (r.id !== seq) return;
+  if (r.refused) { trial = null; hold = null; if (cur) { last = { ...last, cell }; done({ ...cur, id: seq, keep: true }); } $('status').className = 'bad'; $('status').textContent = '那個位置接不起來，已放回原處'; return; }
+  cur = r; cell = r.cell; shown = last.text + r.cell;
+  if (trial) { const h = mine(); h.past.push(trial.before); h.state = r.state; trial = null; }
+  const touched = !!r.svg && mine().past.length > 0; $('undo').hidden = $('auto').hidden = !touched; $('hint').hidden = !r.svg || touched;
+  $('cell').replaceChildren(...r.cells.map(c => { const o = el('option', '', c.label); o.value = c.key; o.selected = c.key === r.cell; return o; }));
+  $('cell').hidden = r.cells.length < 1; $('back').hidden = !stack.length;
+  const st = $('status'), ok = r.svg && r.check.ok;
+  st.className = r.svg ? (ok ? '' : 'bad') : 'busy';
+  st.textContent = r.svg ? (ok ? `✓ 與 netlist 一致：${r.check.devices} 個元件、${r.check.nets} 個節點` : `✗ 有 ${r.check.problems.length} 處與 netlist 不符`) : '';
+  $('svg').disabled = $('png').disabled = !r.svg;
+  $('msg').hidden = !!r.svg; $('msg').textContent = r.message || '';
+  const info = $('info'); info.replaceChildren();
+  const list = (title, items, cls) => { if (!items.length) return; info.append(el('h2', '', title)); const u = el('ul'); for (const i of items) { const li = el('li', cls); if (Array.isArray(i)) li.append(el('span', '', i[0]), el('span', '', i[1])); else li.textContent = i; u.append(li); } info.append(u); };
+  if (r.svg && !ok) list('比對不符', r.check.problems.slice(0, 12), 'warn');
+  list('需要注意', r.warnings, 'warn');
+  list('辨識到的結構', r.structures || []);
+  info.hidden = !info.children.length;
+  if (!r.svg) { $('canvas').replaceChildren(); return; }
+  $('canvas').innerHTML = r.svg;
+  const s = svgEl(); s.removeAttribute('width'); s.removeAttribute('height'); s.querySelector('.paper').remove();
+  s.querySelectorAll('.wire line').forEach(l => { const h = l.cloneNode(); h.classList.add('hit'); l.parentNode.append(h); });
+  s.querySelectorAll('.rail line').forEach(l => { const h = l.cloneNode(); h.classList.add('hit'); l.parentNode.append(h); });
+  const cover = (g, bs) => { const x = Math.min(...bs.map(b => b.x)), y = Math.min(...bs.map(b => b.y)), h = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); for (const [k, v] of Object.entries({ class: 'grab', x, y, width: Math.max(...bs.map(b => b.x + b.width)) - x, height: Math.max(...bs.map(b => b.y + b.height)) - y })) h.setAttribute(k, v); g.prepend(h); };
+  s.querySelectorAll('.dev').forEach(g => { const k = [...g.children], sym = k.filter(e => e.tagName !== 'text').map(e => e.getBBox()), txt = k.filter(e => e.tagName === 'text').map(e => e.getBBox()); txt.forEach(b => cover(g, [b])); if (sym.length) cover(g, sym); });
+  s.querySelectorAll('.sup,.port,.rail').forEach(g => { const bs = [...g.children].filter(e => e.tagName !== 'line').map(e => e.getBBox()); cover(g, g.matches('.sup') ? [{ x: Math.min(...bs.map(b => b.x)), y: Math.min(...bs.map(b => b.y)) - 2, width: 0, height: 0 }, ...bs] : bs); });
+  if (!r.keep || !(sel in r.state.pos)) sel = null; pick(sel);
+  fit = r.box.slice(); if (!r.keep || !vb) vb = fit.slice(); apply();
+}
+function pick(n) { sel = n; V.querySelectorAll('.dev').forEach(g => g.classList.toggle('sel', g.dataset.dev === n)); $('mirror').hidden = !n; }
+function mirror(n) { if (n && cur?.svg && n in cur.state.pos && $('status').className !== 'busy') { sel = n; request(true, { part: n, mirror: true }); } }
+const svgEl = () => $('canvas').querySelector('svg');
+const apply = () => svgEl()?.setAttribute('viewBox', vb.join(' '));
+function zoom(k, cx, cy) {
+  if (!vb || !svgEl()) return;
+  const r = $('view').getBoundingClientRect(), s = Math.min(r.width / vb[2], r.height / vb[3]);
+  if ((k > 1 && s * k > 8) || (k < 1 && s * k < 0.08)) return;
+  const px = vb[0] + vb[2] / 2 + ((cx ?? r.left + r.width / 2) - r.left - r.width / 2) / s, py = vb[1] + vb[3] / 2 + ((cy ?? r.top + r.height / 2) - r.top - r.height / 2) / s;
+  vb = [px - (px - vb[0]) / k, py - (py - vb[1]) / k, vb[2] / k, vb[3] / k]; apply();
+}
+const V = $('view');
+V.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), e.clientX, e.clientY); }, { passive: false });
+const ptr = new Map(); let moved = 0, hold = null; // hold: the part under the pointer
+V.addEventListener('pointerdown', e => { if (e.target.closest('#zoom')) return; if (!e.target.closest('#zoom') && !ptr.size) pick(e.target.closest('.dev')?.dataset.dev ?? null); if (!ptr.size) moved = 0; const g = e.target.closest('.dev'), w = e.target.closest('.wire line'), k = e.target.closest('.sup,.port,.rail');
+  hold = !ptr.size && (g || w || k) && e.button === 0 && cur?.state ? { w, k, end: k?.dataset.rail && railEnd(k, e), g: g || k ? [g || k] : [...V.querySelectorAll(`.wire line[data-run="${w.dataset.run}"]`)], level: w && w.getAttribute('y1') === w.getAttribute('y2'), x: e.clientX, y: e.clientY, dx: 0, dy: 0 } : null; if (ptr.size) dropHold(); ptr.set(e.pointerId, [e.clientX, e.clientY]); });
+// Which end of a rail is pulled: the name or the bit past the last connection; anywhere else moves the whole rail.
+function railEnd(k, e) {
+  if (e.target.tagName !== 'line') return 'x1';
+  const l = k.querySelector('line'), r = l.getBoundingClientRect(), s = r.width / (l.getAttribute('x2') - l.getAttribute('x1'));
+  return e.clientX < r.left + 16 * s ? 'x1' : e.clientX > r.right - 16 * s ? 'x2' : null;
+}
+function showHold() {
+  const { k, end, g, dx, dy } = hold;
+  if (!end) return g.forEach(q => q.setAttribute('transform', `translate(${dx * 10} ${dy * 10})`));
+  k.setAttribute('transform', `translate(0 ${dy * 10})`);
+  k.querySelectorAll('line').forEach(l => { l.dataset[end] ??= l.getAttribute(end); l.setAttribute(end, +l.dataset[end] + dx * 10); });
+  if (end === 'x1') k.querySelectorAll('text,rect').forEach(q => q.setAttribute('transform', `translate(${dx * 10} 0)`));
+}
+function dropHold() { if (hold?.end) { hold.dx = hold.dy = 0; showHold(); } V.querySelectorAll('.held').forEach(g => { g.removeAttribute('transform'); g.classList.remove('held'); }); V.classList.remove('moving'); hold = null; }
+V.addEventListener('pointermove', e => {
+  const p = ptr.get(e.pointerId); over = e.target.closest?.('.dev')?.dataset.dev ?? null;
+  if (!p) { const n = e.target.closest?.('[data-net]')?.dataset.net; if (n !== V.dataset.n) { V.dataset.n = n ?? ''; V.classList.toggle('hot', n !== undefined); V.querySelectorAll('[data-net]').forEach(x => x.classList.toggle('on', x.dataset.net === n)); } return; }
+  if (!vb) return;
+  const r = V.getBoundingClientRect(), s = Math.min(r.width / vb[2], r.height / vb[3]);
+  if (ptr.size === 2) { const o = [...ptr].find(q => q[0] !== e.pointerId)[1], d0 = Math.hypot(p[0] - o[0], p[1] - o[1]), d1 = Math.hypot(e.clientX - o[0], e.clientY - o[1]); if (d0 > 5) zoom(d1 / d0, (e.clientX + o[0]) / 2, (e.clientY + o[1]) / 2); moved = 99; }
+  else { const dx = e.clientX - p[0], dy = e.clientY - p[1]; moved += Math.abs(dx) + Math.abs(dy); if (moved > 4 && !V.hasPointerCapture(e.pointerId)) { V.setPointerCapture(e.pointerId); if (!hold) V.classList.add('drag'); }
+    if (hold) { if (moved > 4) { hold.dx = Math.round((e.clientX - hold.x) / s / 10); hold.dy = Math.round((e.clientY - hold.y) / s / 10); if (hold.w) hold[hold.level ? 'dx' : 'dy'] = 0; if (hold.k?.dataset.rail && !hold.end) hold.dx = 0; showHold(); hold.g.forEach(g => g.classList.add('held')); V.classList.add('moving'); } }
+    else { vb[0] -= dx / s; vb[1] -= dy / s; apply(); } }
+  ptr.set(e.pointerId, [e.clientX, e.clientY]);
+});
+for (const t of ['pointerup', 'pointercancel', 'pointerleave']) V.addEventListener(t, e => { if (t === 'pointerleave' && V.hasPointerCapture(e.pointerId)) return; ptr.delete(e.pointerId); V.classList.remove('drag');
+  if (!hold) return;
+  const { g, w, k, end, dx, dy } = hold;
+  if (t !== 'pointerup' || !(dx || dy)) return dropHold();
+  hold = null; V.classList.remove('moving');
+  if (w) { const n = k => w.getAttribute(k) / 10; return request(true, { wire: { net: w.dataset.net, x1: n('x1'), y1: n('y1'), x2: n('x2'), y2: n('y2') }, by: dx || dy }); }
+  if (k) return request(true, k.dataset.rail ? { rail: k.dataset.rail, by: [dx, dy], end } : { mark: +k.dataset.mark, by: [dx, dy] });
+  const name = g[0].dataset.dev, p = cur.state.pos[name];
+  request(true, { part: name, to: [p[0] + dx, p[1] + dy] });
+});
+V.addEventListener('click', e => { const s = e.target.closest('.sub'); if (s && moved < 5) { over = null; stack.push(cell); cell = s.dataset.sub; request(); } });
+$('zi').onclick = () => zoom(1.3); $('zo').onclick = () => zoom(1 / 1.3); $('zf').onclick = () => { if (fit) { vb = fit.slice(); apply(); } };
+$('back').onclick = () => { cell = stack.pop(); request(); };
+$('cell').onchange = e => { stack = []; cell = e.target.value; request(); };
+$('mirror').onclick = () => mirror(sel);
+V.addEventListener('contextmenu', e => { if (e.target.closest('.dev')) e.preventDefault(); }); // a right click chooses a block without opening it
+V.addEventListener('mouseleave', () => { over = null; });
+addEventListener('keydown', e => { if (e.key.toLowerCase() === 'm' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !/^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName)) mirror(over || sel); });
+$('undo').onclick = () => { const h = mine(); if (h.past.length) { h.state = h.past.pop(); request(true); } };
+$('auto').onclick = () => { hand[cell] = null; request(true); };
+addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === 'z' && e.target !== $('src') && !$('undo').hidden) { e.preventDefault(); $('undo').click(); } });
+$('names').onchange = () => request(true);
+$('src').oninput = () => { clearTimeout(timer); $('ex').value = ''; timer = setTimeout(() => { stack = []; hand = {}; request(); }, 350); };
+const load = t => { $('src').value = t; $('src').scrollTop = 0; cell = null; stack = []; hand = {}; request(); };
+$('ex').append(new Option('自己的 netlist', ''), ...EXAMPLES.map((e, i) => new Option('範例：' + e.title, i)));
+$('ex').onchange = e => load(e.target.value === '' ? '' : EXAMPLES[e.target.value].text);
+$('open').onclick = () => $('file').click();
+const read = async f => { if (f) { $('ex').value = ''; load(await f.text()); } };
+$('file').onchange = e => { read(e.target.files[0]); e.target.value = ''; };
+addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); read(e.dataTransfer.files[0]); });
+const save = (b, ext) => { const a = el('a'); a.href = URL.createObjectURL(b); a.download = `${(cur.label || 'schematic').replace(/[^\w\u4e00-\u9fff-]+/g, '_')}.${ext}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); };
+$('svg').onclick = () => save(new Blob([cur.svg], { type: 'image/svg+xml' }), 'svg');
+$('png').onclick = () => { const [, , w, h] = cur.box, k = Math.min(3, 8000 / Math.max(w, h)), i = new Image(); i.onload = () => { const c = el('canvas'); c.width = w * k; c.height = h * k; c.getContext('2d').drawImage(i, 0, 0, c.width, c.height); c.toBlob(b => save(b, 'png')); }; i.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(cur.svg); };
+$('ex').value = '1'; load(EXAMPLES[1].text);
+</script>
+</body>
+</html>

@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Netlist 電路圖</title>
+<style>
+:root{color-scheme:light;--ink:#1d2733;--sub:#5c6873;--line:#d5dbe0;--bg:#edf0f2;--panel:#fff;--wire:#1f6f5c;--wire-d:#165546;--bad:#a8321f;--warn:#7a5200;
+--sans:"Helvetica Neue",Helvetica,Arial,"PingFang TC","Microsoft JhengHei",sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:grid;grid-template-columns:minmax(280px,360px) minmax(0,1fr);background:var(--bg);color:var(--ink);font:14px/1.5 var(--sans)}
+button,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:5px;height:32px;padding:0 11px;cursor:pointer;white-space:nowrap}
+button:hover,select:hover{border-color:#9aa6b0}
+:focus-visible{outline:2px solid var(--wire);outline-offset:1px}
+aside{display:flex;flex-direction:column;min-height:0;background:var(--panel);border-right:1px solid var(--line)}
+aside .bar{display:flex;gap:8px;padding:12px}
+aside select{flex:1;min-width:0}
+textarea{flex:1;min-height:120px;resize:none;border:0;border-block:1px solid var(--line);padding:12px;font:12.5px/1.6 var(--mono);color:var(--ink);background:#fafbfb;white-space:pre;overflow:auto;tab-size:4}
+textarea:focus{outline:none;box-shadow:inset 3px 0 0 var(--wire)}
+.info{padding:12px;max-height:38%;overflow:auto;font-size:13px}
+.info h2{font-size:13px;margin:0 0 4px;font-weight:600}
+.info ul{margin:0 0 12px;padding:0;list-style:none}
+.info li{display:flex;gap:10px;justify-content:space-between;padding:2px 0}
+.info li span:last-child{color:var(--sub);text-align:right;overflow-wrap:anywhere;min-width:0}
+.info .warn{color:var(--warn);display:block}
+main{display:flex;flex-direction:column;min-width:0;min-height:0}
+main .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px}
+.grow{flex:1}
+#status{font-weight:600;color:var(--wire-d)}
+#status.bad{color:var(--bad)}#status.busy{color:var(--sub);font-weight:400}
+label.tog{display:inline-flex;gap:6px;align-items:center;cursor:pointer;white-space:nowrap}
+input[type=checkbox]{accent-color:var(--wire);width:16px;height:16px;margin:0}
+#view{flex:1;min-height:0;position:relative;overflow:hidden;background:#fff;border-top:1px solid var(--line);cursor:grab;touch-action:none}
+#view.drag{cursor:grabbing}
+#view svg{position:absolute;inset:0;width:100%;height:100%;user-select:none;-webkit-user-select:none}
+#view .dev{cursor:move}#view .wire line[data-run]{cursor:move}#view.moving .wire line.held{opacity:1}#view .grab{fill:transparent;stroke:none;pointer-events:all}#view .dev.sel .grab{fill:#d9ebe6}#view .dev.held{opacity:.75}#view.moving .wire line,#view.moving .dot,#view.moving .port:not(.held),#view.moving .sup:not(.held),#view.moving .nn{opacity:.3}#view .sup,#view .port,#view .rail{cursor:move}#view .rail line.hit{stroke:transparent;stroke-width:14}
+.hint{color:var(--sub);font-size:13px}
+#view .sub{cursor:pointer}#view .sub:hover .body{fill:#e8f2ef}
+#view.hot [data-net]{opacity:.28}#view.hot [data-net].on{opacity:1}
+#view .wire line.hit{stroke:transparent;stroke-width:9}
+#msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--sub);pointer-events:none}
+#zoom{position:absolute;right:12px;bottom:12px;display:flex;gap:4px}
+#zoom button{width:34px;padding:0}#zoom button:last-child{width:auto;padding:0 11px}
+[hidden]{display:none!important}
+@media (max-width:760px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(420px,1fr);height:auto;min-height:100%}aside{border-right:0;border-bottom:1px solid var(--line)}textarea{height:200px;flex:none}.info{max-height:none}#view{min-height:420px}}
+</style>
+</head>
+<body>
+<aside>
+  <div class="bar"><select id="ex" aria-label="範例電路"></select><button id="open">開啟檔案</button><input id="file" type="file" accept=".sp,.spi,.cir,.net,.cdl,.txt,.ckt,.scs,.sub,.lib" hidden></div>
+  <textarea id="src" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="SPICE、CDL 或 Spectre netlist" placeholder="在這裡貼上 SPICE、CDL 或 Spectre netlist"></textarea>
+  <div class="info" id="info"></div>
+</aside>
+<main>
+  <div class="bar">
+    <button id="back" hidden>← 上一層</button>
+    <select id="cell" aria-label="要畫的電路"></select>
+    <span id="status" role="status"></span>
+    <span class="grow"></span>
+    <span class="hint" id="hint">可直接拖動，按 M 鏡像</span>
+    <button id="mirror" title="快捷鍵 M" hidden>左右鏡像</button><button id="undo" hidden>復原</button><button id="auto" hidden>重新自動排列</button>
+    <label class="tog"><input type="checkbox" id="names">節點名稱</label>
+    <button id="svg">匯出 SVG</button><button id="png">匯出 PNG</button>
+  </div>
+  <div id="view"><div id="canvas"></div><div id="msg" hidden></div>
+    <div id="zoom"><button id="zi" aria-label="放大">＋</button><button id="zo" aria-label="縮小">－</button><button id="zf">符合視窗</button></div></div>
+</main>
+<script id="engine" type="text/plain">/*ENGINE*/</script>
+<script>
+const EXAMPLES = /*EXAMPLES*/[];
+const $ = id => document.getElementById(id);
+// The drawing engine runs in a worker so typing stays smooth; if workers are blocked it runs here instead.
+const code = $('engine').textContent;
+let worker = null, local = null, seq = 0;
+const runLocal = m => { local ||= new Function(code + ';return handle')(); setTimeout(() => done(local(m)), 0); };
+function startWorker() {
+  try {
+    worker = new Worker(URL.createObjectURL(new Blob([code + ';onmessage=e=>postMessage(handle(e.data))'], { type: 'text/javascript' })));
+    worker.onmessage = e => { busy = false; done(e.data); };
+    worker.onerror = () => { worker = null; busy = false; if (last) runLocal(last); };
+  } catch { worker = null; }
+}
+let cell = null, stack = [], cur = null, vb = null, fit = null, last = null, shown = '', busy = false, timer = 0;
+startWorker();
+// Changes made by hand, per drawn circuit; forgotten when the netlist changes.
+let hand = {}, trial = null, sel = null, over = null; // sel: chosen part; over: part under the pointer
+const mine = () => (hand[cell] ||= { state: null, past: [] });
+function request(keep, op) {
+  trial = op ? { op, before: mine().state } : null;
+  last = { id: ++seq, from: op ? cur.state : mine().state, op, text: $('src').value, cell, names: $('names').checked, keep: !!keep && !!cur?.svg && shown === $('src').value + cell };
+  $('status').className = 'busy'; $('status').textContent = '繪製中…';
+  if (!worker) return runLocal(last);
+  if (busy) { worker.terminate(); startWorker(); if (!worker) return runLocal(last); } // an outdated drawing is still running
+  busy = true; worker.postMessage(last);
+}
+const el = (t, c, s) => { const e = document.createElement(t); if (c) e.className = c; if (s !== undefined) e.textContent = s; return e; };
+function done(r) {
+  if (r.id !== seq) return;
+  if (r.refused) { trial = null; hold = null; if (cur) { last = { ...last, cell }; done({ ...cur, id: seq, keep: true }); } $('status').className = 'bad'; $('status').textContent = '那個位置接不起來，已放回原處'; return; }
+  cur = r; cell = r.cell; shown = last.text + r.cell;
+  if (trial) { const h = mine(); h.past.push(trial.before); h.state = r.state; trial = null; }
+  const touched = !!r.svg && mine().past.length > 0; $('undo').hidden = $('auto').hidden = !touched; $('hint').hidden = !r.svg || touched;
+  $('cell').replaceChildren(...r.cells.map(c => { const o = el('option', '', c.label); o.value = c.key; o.selected = c.key === r.cell; return o; }));
+  $('cell').hidden = r.cells.length < 1; $('back').hidden = !stack.length;
+  const st = $('status'), ok = r.svg && r.check.ok;
+  st.className = r.svg ? (ok ? '' : 'bad') : 'busy';
+  st.textContent = r.svg ? (ok ? `✓ 與 netlist 一致：${r.check.devices} 個元件、${r.check.nets} 個節點` : `✗ 有 ${r.check.problems.length} 處與 netlist 不符`) : '';
+  $('svg').disabled = $('png').disabled = !r.svg;
+  $('msg').hidden = !!r.svg; $('msg').textContent = r.message || '';
+  const info = $('info'); info.replaceChildren();
+  const list = (title, items, cls) => { if (!items.length) return; info.append(el('h2', '', title)); const u = el('ul'); for (const i of items) { const li = el('li', cls); if (Array.isArray(i)) li.append(el('span', '', i[0]), el('span', '', i[1])); else li.textContent = i; u.append(li); } info.append(u); };
+  if (r.svg && !ok) list('比對不符', r.check.problems.slice(0, 12), 'warn');
+  list('需要注意', r.warnings, 'warn');
+  list('辨識到的結構', r.structures || []);
+  info.hidden = !info.children.length;
+  if (!r.svg) { $('canvas').replaceChildren(); return; }
+  $('canvas').innerHTML = r.svg;
+  const s = svgEl(); s.removeAttribute('width'); s.removeAttribute('height'); s.querySelector('.paper').remove();
+  s.querySelectorAll('.wire line').forEach(l => { const h = l.cloneNode(); h.classList.add('hit'); l.parentNode.append(h); });
+  s.querySelectorAll('.rail line').forEach(l => { const h = l.cloneNode(); h.classList.add('hit'); l.parentNode.append(h); });
+  const cover = (g, bs) => { const x = Math.min(...bs.map(b => b.x)), y = Math.min(...bs.map(b => b.y)), h = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); for (const [k, v] of Object.entries({ class: 'grab', x, y, width: Math.max(...bs.map(b => b.x + b.width)) - x, height: Math.max(...bs.map(b => b.y + b.height)) - y })) h.setAttribute(k, v); g.prepend(h); };
+  s.querySelectorAll('.dev').forEach(g => { const k = [...g.children], sym = k.filter(e => e.tagName !== 'text').map(e => e.getBBox()), txt = k.filter(e => e.tagName === 'text').map(e => e.getBBox()); txt.forEach(b => cover(g, [b])); if (sym.length) cover(g, sym); });
+  s.querySelectorAll('.sup,.port,.rail').forEach(g => { const bs = [...g.children].filter(e => e.tagName !== 'line').map(e => e.getBBox()); cover(g, g.matches('.sup') ? [{ x: Math.min(...bs.map(b => b.x)), y: Math.min(...bs.map(b => b.y)) - 2, width: 0, height: 0 }, ...bs] : bs); });
+  if (!r.keep || !(sel in r.state.pos)) sel = null; pick(sel);
+  fit = r.box.slice(); if (!r.keep || !vb) vb = fit.slice(); apply();
+}
+function pick(n) { sel = n; V.querySelectorAll('.dev').forEach(g => g.classList.toggle('sel', g.dataset.dev === n)); $('mirror').hidden = !n; }
+function mirror(n) { if (n && cur?.svg && n in cur.state.pos && $('status').className !== 'busy') { sel = n; request(true, { part: n, mirror: true }); } }
+const svgEl = () => $('canvas').querySelector('svg');
+const apply = () => svgEl()?.setAttribute('viewBox', vb.join(' '));
+function zoom(k, cx, cy) {
+  if (!vb || !svgEl()) return;
+  const r = $('view').getBoundingClientRect(), s = Math.min(r.width / vb[2], r.height / vb[3]);
+  if ((k > 1 && s * k > 8) || (k < 1 && s * k < 0.08)) return;
+  const px = vb[0] + vb[2] / 2 + ((cx ?? r.left + r.width / 2) - r.left - r.width / 2) / s, py = vb[1] + vb[3] / 2 + ((cy ?? r.top + r.height / 2) - r.top - r.height / 2) / s;
+  vb = [px - (px - vb[0]) / k, py - (py - vb[1]) / k, vb[2] / k, vb[3] / k]; apply();
+}
+const V = $('view');
+V.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), e.clientX, e.clientY); }, { passive: false });
+const ptr = new Map(); let moved = 0, hold = null; // hold: the part under the pointer
+V.addEventListener('pointerdown', e => { if (e.target.closest('#zoom')) return; if (!e.target.closest('#zoom') && !ptr.size) pick(e.target.closest('.dev')?.dataset.dev ?? null); if (!ptr.size) moved = 0; const g = e.target.closest('.dev'), w = e.target.closest('.wire line'), k = e.target.closest('.sup,.port,.rail');
+  hold = !ptr.size && (g || w || k) && e.button === 0 && cur?.state ? { w, k, end: k?.dataset.rail && railEnd(k, e), g: g || k ? [g || k] : [...V.querySelectorAll(`.wire line[data-run="${w.dataset.run}"]`)], level: w && w.getAttribute('y1') === w.getAttribute('y2'), x: e.clientX, y: e.clientY, dx: 0, dy: 0 } : null; if (ptr.size) dropHold(); ptr.set(e.pointerId, [e.clientX, e.clientY]); });
+// Which end of a rail is pulled: the name or the bit past the last connection; anywhere else moves the whole rail.
+function railEnd(k, e) {
+  if (e.target.tagName !== 'line') return 'x1';
+  const l = k.querySelector('line'), r = l.getBoundingClientRect(), s = r.width / (l.getAttribute('x2') - l.getAttribute('x1'));
+  return e.clientX < r.left + 16 * s ? 'x1' : e.clientX > r.right - 16 * s ? 'x2' : null;
+}
+function showHold() {
+  const { k, end, g, dx, dy } = hold;
+  if (!end) return g.forEach(q => q.setAttribute('transform', `translate(${dx * 10} ${dy * 10})`));
+  k.setAttribute('transform', `translate(0 ${dy * 10})`);
+  k.querySelectorAll('line').forEach(l => { l.dataset[end] ??= l.getAttribute(end); l.setAttribute(end, +l.dataset[end] + dx * 10); });
+  if (end === 'x1') k.querySelectorAll('text,rect').forEach(q => q.setAttribute('transform', `translate(${dx * 10} 0)`));
+}
+function dropHold() { if (hold?.end) { hold.dx = hold.dy = 0; showHold(); } V.querySelectorAll('.held').forEach(g => { g.removeAttribute('transform'); g.classList.remove('held'); }); V.classList.remove('moving'); hold = null; }
+V.addEventListener('pointermove', e => {
+  const p = ptr.get(e.pointerId); over = e.target.closest?.('.dev')?.dataset.dev ?? null;
+  if (!p) { const n = e.target.closest?.('[data-net]')?.dataset.net; if (n !== V.dataset.n) { V.dataset.n = n ?? ''; V.classList.toggle('hot', n !== undefined); V.querySelectorAll('[data-net]').forEach(x => x.classList.toggle('on', x.dataset.net === n)); } return; }
+  if (!vb) return;
+  const r = V.getBoundingClientRect(), s = Math.min(r.width / vb[2], r.height / vb[3]);
+  if (ptr.size === 2) { const o = [...ptr].find(q => q[0] !== e.pointerId)[1], d0 = Math.hypot(p[0] - o[0], p[1] - o[1]), d1 = Math.hypot(e.clientX - o[0], e.clientY - o[1]); if (d0 > 5) zoom(d1 / d0, (e.clientX + o[0]) / 2, (e.clientY + o[1]) / 2); moved = 99; }
+  else { const dx = e.clientX - p[0], dy = e.clientY - p[1]; moved += Math.abs(dx) + Math.abs(dy); if (moved > 4 && !V.hasPointerCapture(e.pointerId)) { V.setPointerCapture(e.pointerId); if (!hold) V.classList.add('drag'); }
+    if (hold) { if (moved > 4) { hold.dx = Math.round((e.clientX - hold.x) / s / 10); hold.dy = Math.round((e.clientY - hold.y) / s / 10); if (hold.w) hold[hold.level ? 'dx' : 'dy'] = 0; if (hold.k?.dataset.rail && !hold.end) hold.dx = 0; showHold(); hold.g.forEach(g => g.classList.add('held')); V.classList.add('moving'); } }
+    else { vb[0] -= dx / s; vb[1] -= dy / s; apply(); } }
+  ptr.set(e.pointerId, [e.clientX, e.clientY]);
+});
+for (const t of ['pointerup', 'pointercancel', 'pointerleave']) V.addEventListener(t, e => { if (t === 'pointerleave' && V.hasPointerCapture(e.pointerId)) return; ptr.delete(e.pointerId); V.classList.remove('drag');
+  if (!hold) return;
+  const { g, w, k, end, dx, dy } = hold;
+  if (t !== 'pointerup' || !(dx || dy)) return dropHold();
+  hold = null; V.classList.remove('moving');
+  if (w) { const n = k => w.getAttribute(k) / 10; return request(true, { wire: { net: w.dataset.net, x1: n('x1'), y1: n('y1'), x2: n('x2'), y2: n('y2') }, by: dx || dy }); }
+  if (k) return request(true, k.dataset.rail ? { rail: k.dataset.rail, by: [dx, dy], end } : { mark: +k.dataset.mark, by: [dx, dy] });
+  const name = g[0].dataset.dev, p = cur.state.pos[name];
+  request(true, { part: name, to: [p[0] + dx, p[1] + dy] });
+});
+V.addEventListener('click', e => { const s = e.target.closest('.sub'); if (s && moved < 5) { over = null; stack.push(cell); cell = s.dataset.sub; request(); } });
+$('zi').onclick = () => zoom(1.3); $('zo').onclick = () => zoom(1 / 1.3); $('zf').onclick = () => { if (fit) { vb = fit.slice(); apply(); } };
+$('back').onclick = () => { cell = stack.pop(); request(); };
+$('cell').onchange = e => { stack = []; cell = e.target.value; request(); };
+$('mirror').onclick = () => mirror(sel);
+V.addEventListener('contextmenu', e => { if (e.target.closest('.dev')) e.preventDefault(); }); // a right click chooses a block without opening it
+V.addEventListener('mouseleave', () => { over = null; });
+addEventListener('keydown', e => { if (e.key.toLowerCase() === 'm' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !/^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName)) mirror(over || sel); });
+$('undo').onclick = () => { const h = mine(); if (h.past.length) { h.state = h.past.pop(); request(true); } };
+$('auto').onclick = () => { hand[cell] = null; request(true); };
+addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === 'z' && e.target !== $('src') && !$('undo').hidden) { e.preventDefault(); $('undo').click(); } });
+$('names').onchange = () => request(true);
+$('src').oninput = () => { clearTimeout(timer); $('ex').value = ''; timer = setTimeout(() => { stack = []; hand = {}; request(); }, 350); };
+const load = t => { $('src').value = t; $('src').scrollTop = 0; cell = null; stack = []; hand = {}; request(); };
+$('ex').append(new Option('自己的 netlist', ''), ...EXAMPLES.map((e, i) => new Option('範例：' + e.title, i)));
+$('ex').onchange = e => load(e.target.value === '' ? '' : EXAMPLES[e.target.value].text);
+$('open').onclick = () => $('file').click();
+const read = async f => { if (f) { $('ex').value = ''; load(await f.text()); } };
+$('file').onchange = e => { read(e.target.files[0]); e.target.value = ''; };
+addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); read(e.dataTransfer.files[0]); });
+const save = (b, ext) => { const a = el('a'); a.href = URL.createObjectURL(b); a.download = `${(cur.label || 'schematic').replace(/[^\w\u4e00-\u9fff-]+/g, '_')}.${ext}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); };
+$('svg').onclick = () => save(new Blob([cur.svg], { type: 'image/svg+xml' }), 'svg');
+$('png').onclick = () => { const [, , w, h] = cur.box, k = Math.min(3, 8000 / Math.max(w, h)), i = new Image(); i.onload = () => { const c = el('canvas'); c.width = w * k; c.height = h * k; c.getContext('2d').drawImage(i, 0, 0, c.width, c.height); c.toBlob(b => save(b, 'png')); }; i.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(cur.svg); };
+$('ex').value = '1'; load(EXAMPLES[1].text);
+</script>
+</body>
+</html>
